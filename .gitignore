@@ -1,0 +1,21 @@
+# segreti
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# dati di produzione
+data/*
+!data/.gitkeep
+*.db
+*.db-*
+*.sqlite*
+*.log
+
+# generati
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+*.tar
