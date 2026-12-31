@@ -13,6 +13,8 @@ import urllib.parse
 import urllib.error
 
 from engine.strategies import REGISTRY
+from engine.strategies.base import SLITTAMENTO
+from engine.risk import SL_BUFFER_FRAC
 from engine.exchange import MAINNET, TAKER_FEE, SPOT_FEE, get_instrument_rules, quantize_qty
 from engine.sizing import position_qty
 from engine import mtf
@@ -205,8 +207,13 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                  margin_pct: float = 9.0, klines: list | None = None,
                  include_funding: bool = True, funding: list | None = None,
                  min_margin_pct: float = 0.0, apply_lot_rules: bool = True,
-                 exchange: str = "bybit", network: str = "") -> dict:
-    """Simula la strategia. klines iniettabile per i test. Sizing identico al runner:
+                 exchange: str = "bybit", network: str = "",
+                 max_position_pct: float | None = None, n_slot: int = 1,
+                 slittamento: float | None = None, storico_prima: list | None = None) -> dict:
+    """Simula la strategia. `max_position_pct` e `n_slot`: tetto dell'utente e slot del bot,
+    per dimensionare come il motore. `slittamento`: scarto per lato fra prezzo atteso ed
+    eseguito. `storico_prima`: candele precedenti alla finestra, usate solo dai filtri sul
+    timeframe superiore. klines iniettabile per i test. Sizing identico al runner:
     margine = margin_pct% del capitale, notional = margine * leva."""
     if strategy_name not in REGISTRY:
         raise ValueError(f"strategia sconosciuta: {strategy_name}")
@@ -243,7 +250,16 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
     total_funding = 0.0
 
     fee_rate = fee_rate_for(exchange, market)
+    slip = SLITTAMENTO if slittamento is None else max(0.0, float(slittamento))
+    n_slot = max(1, int(n_slot or 1))
+    _prima = storico_prima or []
     leverage = max(float(leverage), 1.0)
+
+    def _storico(i, n):
+        """Ultime n candele fino a i, completate con quelle precedenti alla finestra."""
+        a = kl[max(0, i - n): i + 1]
+        manca = n + 1 - len(a)
+        return (_prima[-manca:] + a) if manca > 0 and _prima else a
     lot_rules = _lot_rules(symbol, market, exchange, network) if apply_lot_rules else None
     lot_vetoes = 0
 
@@ -292,12 +308,13 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                 # se nella stessa candela vengono toccati sia SL che TP, assumo il
                 # caso peggiore (SL prima): prudenza, non ottimismo
                 if sl and lo_bar <= sl:
-                    exit_px, exit_reason = sl, f"SL intrabar @{sl:.4f}"
+                    # candela aperta gia' oltre lo stop: si esce all'apertura, non al livello
+                    exit_px, exit_reason = min(sl, kl[i][1]) * (1 - slip), f"SL intrabar @{sl:.4f}"
                 elif tp and hi_bar >= tp:
                     exit_px, exit_reason = tp, f"TP intrabar @{tp:.4f}"
             else:
                 if sl and hi_bar >= sl:
-                    exit_px, exit_reason = sl, f"SL intrabar @{sl:.4f}"
+                    exit_px, exit_reason = max(sl, kl[i][1]) * (1 + slip), f"SL intrabar @{sl:.4f}"
                 elif tp and lo_bar <= tp:
                     exit_px, exit_reason = tp, f"TP intrabar @{tp:.4f}"
             if exit_px is not None:
@@ -316,6 +333,7 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
         if pos:
             if sig.action == "close":
                 direction = 1 if pos["side"] == "long" else -1
+                px_mercato, px = px, px * (1 - slip * direction)
                 exit_fee = px * pos["qty"] * fee_rate
                 fees_total += exit_fee
                 cash_pnl += (px - pos["entry_price"]) * pos["qty"] * direction - exit_fee
@@ -325,7 +343,7 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                                "side": pos["side"], "qty": round(pos["qty"], 6),
                                "entry": pos["entry_price"], "exit": px,
                                "pnl": round(trade_pnl, 4), "reason": sig.reason})
-                pos = None
+                pos, px = None, px_mercato
             elif sig.stop_loss:
                 pos["stop_loss"] = sig.stop_loss
             if pos:
@@ -337,6 +355,7 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                 _liv = _livello_protezione(strat.p, pos, px)
                 if _liv is not None:
                     if (px <= _liv) if direction == 1 else (px >= _liv):
+                        px_mercato, px = px, px * (1 - slip * direction)
                         exit_fee = px * pos["qty"] * fee_rate
                         fees_total += exit_fee
                         cash_pnl += (px - pos["entry_price"]) * pos["qty"] * direction - exit_fee
@@ -347,7 +366,7 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                                                     * direction - exit_fee
                                                     - pos["entry_fee"], 4),
                                        "reason": "protezione profitto"})
-                        pos = None
+                        pos, px = None, px_mercato
                     else:
                         _sl0 = pos.get("stop_loss")
                         if (not _sl0 or (_liv > _sl0 if direction == 1 else _liv < _sl0)):
@@ -359,24 +378,37 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                     continue      # stessa regola del live: manca la candela nuova
             if strat.p.get("htf_filter"):
                 factor = mtf.HTF_FACTOR.get(interval, 15)
-                hist = kl[max(0, i - factor * 120): i + 1]
+                hist = _storico(i, factor * 120)
                 if mtf.confirm_backtest(hist, interval, sig.action):
                     continue  # veto MTF: stessa regola del live
             if strat.p.get("htf_bias"):
                 factor = mtf.HTF_FACTOR.get(interval, 15)
-                hist = kl[max(0, i - factor * 120): i + 1]
+                hist = _storico(i, factor * 120)
                 if mtf.bias_backtest(hist, interval, sig.action):
                     continue
             if strat.p.get("htf_adx_filter"):
                 factor = mtf.HTF_FACTOR.get(interval, 15)
-                hist = kl[max(0, i - factor * 120): i + 1]
+                hist = _storico(i, factor * 120)
                 if mtf.adx_htf_backtest(hist, interval, strat.p.get("htf_adx_min") or 25,
                                         sig.action if strat.p.get("htf_adx_dir") else None):
                     continue
             _conv_on = bool(strat.p.get("conviction_sizing", 0))
             _conv_mult = float(strat.p.get("conviction_mult", 1.5)) if _conv_on else 1.0
-            qty = position_qty(capital, capital, leverage, px, sig.stop_loss,
-                               margin_pct / 0.9 if margin_pct else 10.0,
+            _verso = 1 if sig.action == "open_long" else -1
+            # ancora dei livelli e ingresso come nel motore: prezzo di mercato piu' slittamento
+            _rif = sig.ref_price or px
+            px_in = px * (1 + slip * _verso)
+            for _campo in ("stop_loss", "take_profit"):
+                if getattr(sig, _campo):
+                    setattr(sig, _campo, getattr(sig, _campo) + px_in - _rif)
+            _cap_eff = max(0.0, min(capital, capital + cash_pnl))
+            if _cap_eff < capital * 0.2:
+                continue              # stesso limite del motore: capitale esaurito
+            if leverage > 1 and market == "linear" and sig.stop_loss and \
+                    abs(px_in - sig.stop_loss) > px_in / leverage * SL_BUFFER_FRAC:
+                continue              # il motore rifiuta uno stop oltre il buffer di liquidazione
+            qty = position_qty(_cap_eff / n_slot, _cap_eff, leverage, px_in, sig.stop_loss,
+                               max_position_pct or (margin_pct / 0.9 if margin_pct else 10.0),
                                float(strat.p.get("risk_pct", 1.0)),
                                score=(sig.score if _conv_on else None),
                                conviction_mult=_conv_mult,
@@ -389,11 +421,11 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                 if qty <= 0:
                     lot_vetoes += 1
                     continue
-            entry_fee = px * qty * fee_rate
+            entry_fee = px_in * qty * fee_rate
             fees_total += entry_fee
             cash_pnl -= entry_fee
             pos = {"side": "long" if sig.action == "open_long" else "short",
-                   "qty": qty, "entry_price": px, "stop_loss": sig.stop_loss,
+                   "qty": qty, "entry_price": px_in, "stop_loss": sig.stop_loss,
                    "take_profit": sig.take_profit, "opened_ts": bar_ts,
                    "opened_at": int(bar_ts // 1000) + minutes * 60,
                    "entry_fee": entry_fee}
@@ -451,7 +483,8 @@ def run_backtest(strategy_name: str, params: dict, symbol: str, days: int = 30,
                          "bussola e filtri sull'Indice Altcoin", "contesto BTC (btc_align, "
                          "short_alt)", "calendario eventi", "Jev", "sospensione per shock",
                          "scelta fra piu' monete e slot (una moneta alla volta)",
-                         "slittamento sugli stop"],
+                         "limiti su posizioni e perdite del conto"],
+        "slittamento_pct": round(slip * 100, 3),
         "equity_curve": eq_curve,
         "trades": trades[-100:],
         "elapsed_s": round(time.time() - t0, 2),

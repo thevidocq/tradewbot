@@ -100,15 +100,6 @@ def put_settings():
     if d.get("cryptopanic_token") == "" and "cryptopanic_token" in d:
         sets.append("cryptopanic_token_enc=NULL")
     if "magister_enabled" in d:
-        # Magister richiede che l'UTENTE abbia configurato il proprio LLM
-        if d["magister_enabled"]:
-            has_llm = q("SELECT 1 FROM user_settings WHERE user_id=? AND llm_base_url!='' "
-                        "AND llm_model!=''", (uid,), one=True)
-            # considero anche un eventuale LLM passato nella STESSA richiesta
-            incoming_llm = d.get("llm_base_url") and d.get("llm_model")
-            if not has_llm and not incoming_llm:
-                return jsonify({"error": "Magister richiede che tu configuri prima il tuo LLM "
-                                         "nelle impostazioni"}), 400
         sets.append("magister_enabled=?"); vals.append(1 if d["magister_enabled"] else 0)
     if "magister_mode" in d:
         mode = d["magister_mode"] if d["magister_mode"] in ("advisor", "autonomous") else "advisor"
@@ -196,6 +187,10 @@ def put_settings():
     sets.append("updated_at=?"); vals.append(now())
     q(f"UPDATE user_settings SET {', '.join(sets)} WHERE user_id=?",
       (*vals, uid), commit=True)
+    if d.get("magister_enabled") in (False, 0) or d.get("magister_mode") == "advisor":
+        # una pausa vale finche' c'e' chi puo' toglierla
+        q("UPDATE bots SET magister_paused=0, magister_note=NULL WHERE user_id=? "
+          "AND magister_paused=1", (uid,), commit=True)
     return jsonify({"ok": True})
 
 

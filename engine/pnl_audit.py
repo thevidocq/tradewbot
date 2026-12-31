@@ -29,6 +29,54 @@ def _diverges(db_pnl: float, ex_pnl: float) -> bool:
     return (d / base) > AUDIT_REL_TOL
 
 
+def completa_chiusure(bot: dict, broker, bot_id: int) -> int:
+    """Completa le chiusure rimaste senza PnL perche' lo storico era in ritardo.
+
+    Si scrive solo il numero dell'exchange e solo se il riscontro e' unico: stesso `posId`,
+    oppure stessa size, lato e durata di un record che nessun'altra posizione ha usato."""
+    from engine.manager import _hist_row_matches
+    from engine.risk import record_realized_pnl, bot_realm, _today
+    fatte, storico = 0, {}
+    for t in q("SELECT * FROM trades WHERE bot_id=? AND paper=0 AND realized_pnl IS NULL "
+               "AND reason LIKE 'chiusa sull%' AND ts>=? ORDER BY ts DESC LIMIT 20",
+               (bot_id, int(time.time()) - 30 * 86400)):
+        sym = t["symbol"]
+        if sym not in storico:
+            try:
+                storico[sym] = broker.get_closed_pnl(sym, 100) or []
+            except Exception as e:
+                log.info("bot %s: storico %s non leggibile (%s)", bot_id, sym, str(e)[:80])
+                storico[sym] = []
+        ap = q("SELECT ts FROM trades WHERE trade_group_id=? AND id<? ORDER BY id LIMIT 1",
+               (t["trade_group_id"], t["id"]), one=True)
+        lato, trovati = ("long" if t["side"] == "sell" else "short"), []
+        for h in storico[sym]:
+            pid = str(h.get("posId") or "")
+            if t["pos_id"]:
+                ok = pid == str(t["pos_id"])
+            else:
+                quando = int(h.get("updatedTime") or 0) // 1000
+                ok = bool(ap) and ap["ts"] <= quando <= t["ts"] + 60 \
+                    and _hist_row_matches(h, t["qty"], lato, ap["ts"])[0] \
+                    and not (pid and q("SELECT 1 FROM closed_hist_used WHERE pos_id=? UNION "
+                                       "SELECT 1 FROM trades WHERE pos_id=? LIMIT 1",
+                                       (pid, pid), one=True))
+            if ok and h.get("closedPnl") is not None:
+                trovati.append(h)
+        if len(trovati) != 1:
+            continue
+        h, pnl = trovati[0], float(trovati[0]["closedPnl"])
+        q("UPDATE trades SET realized_pnl=?, price=COALESCE(?,price), pos_id=COALESCE(pos_id,?), "
+          "reason=reason || ' · PnL recuperato dallo storico' WHERE id=? AND realized_pnl IS NULL",
+          (pnl, float(h["avgExitPrice"]) if h.get("avgExitPrice") else None,
+           h.get("posId"), t["id"]), commit=True)
+        if time.strftime("%Y-%m-%d", time.gmtime(t["ts"])) == _today():
+            record_realized_pnl(bot["user_id"], pnl, bot_realm(bot))
+        log.warning("bot %s: %s chiusura #%s completata, PnL %+.4f", bot_id, sym, t["id"], pnl)
+        fatte += 1
+    return fatte
+
+
 def audit_bot(bot: dict, broker, bot_id: int, notify=None) -> list:
     """Confronta i trade chiusi di recente col registro dell'exchange.
 
@@ -40,6 +88,7 @@ def audit_bot(bot: dict, broker, bot_id: int, notify=None) -> list:
     out = []
     if bot.get("mode") != "live" or not getattr(broker, "get_closed_pnl", None):
         return out
+    completa_chiusure(bot, broker, bot_id)
     since = int(time.time()) - AUDIT_WINDOW_S
     rows = q("SELECT id, symbol, qty, realized_pnl, ts, side, reason, price, pos_id FROM trades "
              "WHERE bot_id=? AND ts>=? AND paper=0 AND realized_pnl IS NOT NULL "

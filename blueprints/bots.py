@@ -29,8 +29,11 @@ def _num(d, key, default, cast=float):
     if v is None or v == "":
         v = default
     try:
-        return cast(v)
-    except (TypeError, ValueError):
+        n = cast(v)
+        if n != n or n in (float("inf"), float("-inf")):
+            raise ValueError("numero non finito")
+        return n
+    except (TypeError, ValueError, OverflowError):
         raise _BadNum(f"{key}: valore non numerico")
 
 
@@ -824,6 +827,7 @@ def create_bot():
              0,
              symbol_mode, universe_size, daily_dd, abs_dd, max_positions, max_exposure, sl_cd,
              1 if d.get("crypto_only") else 0, now()), commit=True)
+    q("UPDATE bots SET pnl_base=0 WHERE id=?", (bid,), commit=True)
     _bl = _norm_blacklist(d.get("symbol_blacklist"))
     if _bl or _mm:
         q("UPDATE bots SET symbol_blacklist=?, min_margin_pct=? WHERE id=?", (_bl, _mm, bid), commit=True)
@@ -898,6 +902,10 @@ def update_bot(bot_id):
        universe_size, _bl, _mm,
        1 if d.get("crypto_only", b.get("crypto_only")) else 0,
        bot_id, current_user_id()), commit=True)
+    if abs(_cap - float(b["capital"] or 0)) > 1e-9 or d.get("conferma_capitale"):
+        # capitale deciso adesso: le perdite precedenti non riducono piu' la size
+        q("UPDATE bots SET pnl_base=(SELECT COALESCE(SUM(COALESCE(realized_pnl,0)),0) FROM trades "
+          "WHERE bot_id=?) WHERE id=?", (bot_id, bot_id), commit=True)
     log_bot("update", bot_id, current_user_id())
     return jsonify({"ok": True})
 
@@ -1180,15 +1188,43 @@ def bot_decisions(bot_id):
     return jsonify(out)
 
 
+def _comparto(uid) -> tuple:
+    """(id dei bot da sommare, etichetta)."""
+    from engine.risk import _REALM_SQL
+    gruppi, g = {"reale": [], "demo": [], "paper": []}, "paper"
+    for r in q(f"SELECT b.id, {_REALM_SQL} AS r FROM bots b LEFT JOIN api_keys k "
+               "ON k.id=b.api_key_id WHERE b.user_id=?", (uid,)):
+        g = "paper" if r["r"] == "paper" else "reale" if r["r"].startswith("mainnet") else "demo"
+        gruppi[g].append(r["id"])
+    chiesto = request.args.get("comparto")
+    if chiesto == "tutti":
+        return sum(gruppi.values(), []), "tutti"
+    if chiesto in gruppi:
+        return gruppi[chiesto], chiesto
+    primo = next((nome for nome in gruppi if gruppi[nome]), "reale")
+    return gruppi[primo], primo
+
+
+def _realizzato_oggi(ids) -> float:
+    r = q(f"SELECT COALESCE(SUM(realized_pnl),0) AS p FROM trades WHERE bot_id IN {_in(ids)} "
+          "AND ts>=?", (now() // 86400 * 86400,), one=True)
+    return round(r["p"] or 0.0, 4)
+
+
+def _in(ids) -> str:
+    return "(" + ",".join(str(int(i)) for i in ids) + ")"
+
+
 @bp.get("/dashboard")
 @login_required
 def dashboard():
     uid = current_user_id()
+    _ids, _comp = _comparto(uid)
     lim = get_limits(uid)
     bots = q("SELECT status, COUNT(*) AS c FROM bots WHERE user_id=? GROUP BY status", (uid,))
     since, bucket = _range_filter()
-    _righe = q("""SELECT ts/? AS b, bot_id, AVG(equity) AS equity, MIN(ts) AS ts
-                  FROM equity_snapshots WHERE user_id=? AND ts > ?
+    _righe = q(f"""SELECT ts/? AS b, bot_id, AVG(equity) AS equity, MIN(ts) AS ts
+                  FROM equity_snapshots WHERE user_id=? AND ts > ? AND bot_id IN {_in(_ids)}
                   GROUP BY b, bot_id ORDER BY b""", (bucket, uid, since))
     _per_bucket, _ultimo = {}, {}
     for r in _righe:
@@ -1202,7 +1238,7 @@ def dashboard():
     # equity totale = SOMMA delle equity per-bot, calcolate con lo STESSO helper e la
     # STESSA cache prezzi usata dalle card. Una sola fonte di verità: il totale è per
     # costruzione uguale alla somma delle card, non un secondo calcolo separato.
-    all_bots = q("SELECT * FROM bots WHERE user_id=?", (uid,))
+    all_bots = q(f"SELECT * FROM bots WHERE user_id=? AND id IN {_in(_ids)}", (uid,))
     mark_cache = {}
     cap = 0.0
     tot = 0.0
@@ -1217,7 +1253,9 @@ def dashboard():
         "total_equity": round(tot, 2),
         "total_capital": round(cap, 2),
         "total_pnl": round(tot - cap, 2),
-        "daily_realized": daily_realized(uid),
+        "comparto": _comp, "misto": len(_ids) < q("SELECT COUNT(*) AS n FROM bots WHERE user_id=?",
+                                                  (uid,), one=True)["n"],
+        "daily_realized": _realizzato_oggi(_ids),
         "kill_switch": bool(lim["kill_switch"]),
         "kill_switch_reason": lim["kill_switch_reason"],
         "shock_active": bool(lim["shock_active"]),
@@ -1288,6 +1326,7 @@ def backtest():
     _e = _bt_rete(d)
     if _e:
         return jsonify({"error": _e}), 400
+    d["max_position_pct"] = get_limits(current_user_id())["max_position_pct"]
     jid = enqueue(current_user_id(), "backtest", "Backtest · " + _bt_label(d), d)
     return jsonify({"job_id": jid, "status": "queued"})
 
@@ -1303,6 +1342,7 @@ def walkforward():
     _e = _bt_rete(d)
     if _e:
         return jsonify({"error": _e}), 400
+    d["max_position_pct"] = get_limits(current_user_id())["max_position_pct"]
     jid = enqueue(current_user_id(), "walkforward", "Walk-Forward · " + _bt_label(d), d)
     return jsonify({"job_id": jid, "status": "queued"})
 
@@ -1326,6 +1366,7 @@ def walkforward_full():
     n_auto = max(1, min(int(d.get("universe_size", 30) or 30), 60))
     label = (f"Walk-Forward AUTO · {d.get('strategy') or '?'} · top {n_auto} per liquidità") \
         if is_auto else ("Walk-Forward COMPLETA · " + _bt_label(d))
+    d["max_position_pct"] = get_limits(current_user_id())["max_position_pct"]
     jid = enqueue(current_user_id(), "walkforward_full", label, d)
     return jsonify({"job_id": jid, "status": "queued"})
 
@@ -1468,6 +1509,12 @@ def statistics():
     trade chiusi (realized_pnl non nullo). Tutto filtrato per utente."""
     uid = current_user_id()
     bots = q("SELECT id, name, strategy, mode FROM bots WHERE user_id=?", (uid,))
+    _ids, _comp = _comparto(uid)
+
+    def commissioni(filtro, args):
+        # ingresso e uscita stanno su due righe: si sommano tutte, non solo le chiusure
+        r = q(f"SELECT COALESCE(SUM(fee),0) AS f FROM trades WHERE {filtro}", tuple(args), one=True)
+        return round(r["f"] or 0.0, 2)
 
     def metrics(where_bot=None):
         cond = "user_id=? AND realized_pnl IS NOT NULL AND realized_pnl <> 0"
@@ -1475,6 +1522,8 @@ def statistics():
         if where_bot is not None:
             cond += " AND bot_id=?"
             args.append(where_bot)
+        else:
+            cond += f" AND bot_id IN {_in(_ids)}"
         rows = q(f"""SELECT realized_pnl AS p, fee, ts FROM trades WHERE {cond}""", tuple(args))
         if not rows:
             return {"closed": 0, "wins": 0, "losses": 0, "win_rate": None,
@@ -1490,7 +1539,8 @@ def statistics():
             "net_pnl": round(sum(r["p"] for r in rows), 2),
             "gross_profit": round(gp, 2), "gross_loss": round(gl, 2),
             "profit_factor": round(gp / gl, 2) if gl > 0 else None,
-            "fees": round(sum(r["fee"] for r in rows), 2),
+            "fees": commissioni("bot_id=?", [where_bot]) if where_bot is not None
+                    else commissioni(f"user_id=? AND bot_id IN {_in(_ids)}", [uid]),
             "best": round(max(r["p"] for r in rows), 2),
             "worst": round(min(r["p"] for r in rows), 2),
             "avg_win": round(gp / len(wins), 2) if wins else None,
@@ -1503,6 +1553,8 @@ def statistics():
         if where_bot is not None:
             cond += " AND t.bot_id=?"
             args.append(where_bot)
+        else:
+            cond += f" AND t.bot_id IN {_in(_ids)}"
         rows = q(f"""SELECT strftime('{fmt}', t.ts, 'unixepoch') AS period,
                        ROUND(SUM(t.realized_pnl),2) AS pnl,
                        ROUND(SUM(CASE WHEN t.realized_pnl>0 THEN t.realized_pnl ELSE 0 END),2) AS gross_profit,
@@ -1519,19 +1571,21 @@ def statistics():
     def by_symbol():
         # PnL realizzato aggregato per simbolo (su tutti i bot dell'utente), dai trade
         # chiusi. Serve a capire quali coppie rendono e quali fanno perdere nel complesso.
-        rows = q("""SELECT symbol,
+        rows = q(f"""SELECT symbol,
                        ROUND(SUM(realized_pnl),2) AS net_pnl,
                        SUM(CASE WHEN realized_pnl>0 THEN 1 ELSE 0 END) AS wins,
                        SUM(CASE WHEN realized_pnl<0 THEN 1 ELSE 0 END) AS losses,
-                       COUNT(*) AS closed,
-                       ROUND(SUM(COALESCE(fee,0)),2) AS fees
+                       COUNT(*) AS closed
                      FROM trades
                      WHERE user_id=? AND realized_pnl IS NOT NULL AND realized_pnl <> 0
+                       AND bot_id IN {_in(_ids)}
                        AND symbol IS NOT NULL
                      GROUP BY symbol""", (uid,))
         out = []
         for r in rows:
             d = dict(r)
+            d["fees"] = commissioni(f"user_id=? AND symbol=? AND bot_id IN {_in(_ids)}",
+                                    [uid, d["symbol"]])
             tot = (d["wins"] or 0) + (d["losses"] or 0)
             d["win_rate"] = round((d["wins"] or 0) / tot * 100, 1) if tot else None
             out.append(d)
@@ -1548,6 +1602,9 @@ def statistics():
 
     return jsonify({
         "overall": metrics(),
+        "comparto": _comp, "misto": len(_ids) < len(bots),
+        "senza_pnl": q(f"SELECT COUNT(*) AS n FROM trades WHERE bot_id IN {_in(_ids)} AND "
+                       "realized_pnl IS NULL AND reason LIKE 'chiusa sull%'", one=True)["n"],
         "monthly": series('%Y-%m'),
         "daily": series('%Y-%m-%d'),
         "per_bot": per_bot,

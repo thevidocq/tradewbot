@@ -1,6 +1,6 @@
 """Cifratura API key a riposo + decoratori auth con isolamento tenant."""
 from functools import wraps
-from flask import session, jsonify
+from flask import request, session, jsonify
 from cryptography.fernet import Fernet
 from config import Config
 
@@ -27,12 +27,14 @@ def _session_user_valid() -> bool:
         return False
     try:
         from db import q
-        row = q("SELECT disabled, role FROM users WHERE id=?", (uid,), one=True)
+        row = q("SELECT disabled, role, password_hash FROM users WHERE id=?", (uid,), one=True)
     except Exception:
         # errore DB transitorio: non buttiamo fuori tutti (fail-open sul check)
         return True
     if row is None:
         return False          # utente sparito -> sessione orfana
+    if session.get("pw") != impronta_password(row["password_hash"]):
+        return False          # password cambiata dopo questo accesso
     try:
         if row["disabled"]:
             return False      # account disattivato dopo il login
@@ -50,6 +52,41 @@ def _session_user_valid() -> bool:
     except Exception:
         pass
     return True
+
+
+def impronta_password(password_hash: str) -> str:
+    """Legge la sessione alla password con cui e' stata aperta: cambiandola, le sessioni
+    precedenti decadono. E' un'impronta dell'hash, non della password."""
+    import hashlib
+    return hashlib.sha256((password_hash or "").encode()).hexdigest()[:20]
+
+
+_CLOUDFLARE = ("173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 "
+               "108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 "
+               "198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 "
+               "131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 "
+               "2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32").split()
+
+
+def ip_cliente() -> str:
+    """IP del client per i limiti di frequenza.
+
+    `CF-Connecting-IP` e il primo valore di `X-Forwarded-For` li puo' scrivere chiunque: il
+    primo vale solo se la richiesta arriva davvero da Cloudflare, il secondo mai. L'indirizzo
+    affidabile e' quello visto dal nostro proxy (`X-Real-IP`, o l'ultimo aggiunto alla catena)."""
+    import ipaddress
+    catena = [x.strip() for x in request.headers.get("X-Forwarded-For", "").split(",") if x.strip()]
+    vicino = (request.headers.get("X-Real-IP") or "").strip() or (catena[-1] if catena else "") \
+        or request.remote_addr or "?"
+    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+    try:
+        ip = ipaddress.ip_address(vicino)
+        if cf and (ip.is_loopback or any(ip in ipaddress.ip_network(n) for n in _CLOUDFLARE
+                                         if ipaddress.ip_network(n).version == ip.version)):
+            return str(ipaddress.ip_address(cf))
+    except ValueError:
+        pass
+    return vicino
 
 
 def login_required(f):

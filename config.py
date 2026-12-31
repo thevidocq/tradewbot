@@ -29,7 +29,7 @@ class Config:
     ACCESS_MAX_GLOBAL_HOUR = int(os.environ.get("ACCESS_MAX_GLOBAL_HOUR", "50") or 50)
     ACCESS_ALERT_THROTTLE = int(os.environ.get("ACCESS_ALERT_THROTTLE", "300") or 300)
     # Default: testnet. Mettere a 0 solo quando si va live consapevolmente.
-    BYBIT_TESTNET = os.environ.get("BYBIT_TESTNET", "1") == "1"
+    BYBIT_TESTNET = os.environ.get("BYBIT_TESTNET", "0") == "1"
     # HA / Disaster Recovery: due istanze, ma SOLO una attiva trada (active-passive).
     # HA_ENABLED=1 -> l'istanza parte in STANDBY (trading OFF) e va promossa a mano dal
     # pannello admin. In modalita' singola istanza (default) parte ATTIVA come sempre.

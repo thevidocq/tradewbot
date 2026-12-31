@@ -32,6 +32,10 @@ log = logging.getLogger("manager")
 # Oltre questa frazione della distanza dello stop, il prezzo si e' allontanato troppo dal
 # prezzo su cui la strategia ha costruito il segnale.
 SCARTO_SEGNALE_MAX = 0.5
+# Sotto questa quota del capitale deciso, il bot non apre piu'.
+CAPITALE_MIN_QUOTA = 0.2
+# Quota della distanza dello stop che si puo' perdere fra segnale e ordine.
+INGRESSO_PEGGIORE_MAX = 0.25
 
 
 def params_bot(strategy: str, params_json) -> dict:
@@ -1172,6 +1176,13 @@ class BotRunner(threading.Thread):
                 "FROM trades WHERE bot_id=?", (self.bot_id,), one=True)
         return bot["capital"] + row["p"]
 
+    def capitale_per_size(self, bot: dict) -> float:
+        """Capitale su cui calcolare la size: quello del bot meno le perdite realizzate da
+        quando e' stato deciso. I guadagni non lo aumentano: alzarlo e' scelta dell'utente."""
+        capitale = float(bot["capital"] or 0)
+        realizzato = self.realized_equity(bot) - capitale
+        return max(0.0, min(capitale, capitale + realizzato - float(bot.get("pnl_base") or 0)))
+
     # ---------- esecuzione ordini ----------
 
     def open_position(self, bot, broker, sig, price, symbol=None):
@@ -1233,6 +1244,8 @@ class BotRunner(threading.Thread):
                 return False
         if self._ordine_in_sospeso(bot, broker, symbol):
             return False
+        if self.position(symbol):
+            return False          # gia' aperta da un altro giro: non si somma e non si sovrascrive
         if not self._riancora(sig, price, symbol):
             return False
         if self._veto_evento(bot, sig, symbol):
@@ -1270,11 +1283,19 @@ class BotRunner(threading.Thread):
                              "(%.0f min)", self.bot_id, symbol, _rem)
                     return False
         max_pos = max(1, int(bot.get("max_positions") or 1))
-        slot_capital = bot["capital"] / max_pos
+        bot = dict(bot, capital_size=self.capitale_per_size(bot))
+        if bot["capital_size"] < float(bot["capital"] or 0) * CAPITALE_MIN_QUOTA:
+            if self._warn_once("capitale-esaurito", "1"):
+                self.log_decision(sig.signals, "veto",
+                                  f"CAPITALE: dopo le perdite restano {px(bot['capital_size'])} "
+                                  f"USDT su {px(bot['capital'])}: aperture sospese. Per "
+                                  f"ripartire va confermato un nuovo capitale", symbol)
+            return False
+        slot_capital = bot["capital_size"] / max_pos
         # conviction sizing: se attivo, lo score del setup modula il rischio (sotto il tetto)
         conv_on = bool(bot_params.get("conviction_sizing", 0))
         conv_mult = float(bot_params.get("conviction_mult", 1.5)) if conv_on else 1.0
-        qty = position_qty(slot_capital, bot["capital"], bot["leverage"], price, sig.stop_loss,
+        qty = position_qty(slot_capital, bot["capital_size"], bot["leverage"], price, sig.stop_loss,
                            lim["max_position_pct"],
                            float(bot_params.get("risk_pct", 1.0)),
                            score=(sig.score if conv_on else None),
@@ -1514,6 +1535,8 @@ class BotRunner(threading.Thread):
             return False
 
         if self._fermato_nel_frattempo(bot, sig, symbol):
+            return False
+        if self._ingresso_peggiorato(bot, broker, sig, price, symbol):
             return False
         try:
             fill = self._invia_apertura(broker, bot, symbol, side, qty, sig, price)
@@ -2038,6 +2061,25 @@ class BotRunner(threading.Thread):
         self.log_decision(sig.signals, "veto",
                           f"CAPITALE: margine gia' impegnato {px(impegnato)} USDT piu' "
                           f"{px(nuovo)} supera il capitale del bot ({px(capitale)})", symbol)
+        return True
+
+    def _ingresso_peggiorato(self, bot, broker, sig, price, symbol: str) -> bool:
+        """Veto se, durante i controlli, il prezzo si e' mosso contro l'ingresso di una parte
+        rilevante dello stop: quel tratto sarebbe rischio pagato in anticipo."""
+        if bot["mode"] == "paper" or not sig.stop_loss or not price:
+            return False
+        try:
+            vivo = float(broker.last_price(symbol) or 0)
+        except Exception:
+            return False
+        verso = 1 if sig.action == "open_long" else -1
+        peggio, distanza = (vivo - price) * verso, abs(price - sig.stop_loss)
+        if vivo <= 0 or distanza <= 0 or peggio <= distanza * INGRESSO_PEGGIORE_MAX:
+            return False
+        self.log_decision(sig.signals, "veto",
+                          f"PREZZO PEGGIORATO: {_fmt_px(vivo)} contro {_fmt_px(price)} del "
+                          f"segnale, oltre il {INGRESSO_PEGGIORE_MAX * 100:.0f}% della distanza "
+                          f"dello stop", symbol)
         return True
 
     def _fermato_nel_frattempo(self, bot, sig, symbol: str) -> bool:
@@ -2720,10 +2762,16 @@ class BotRunner(threading.Thread):
         serve, lo rinfresca in background. Senza dato, o su un errore, non si blocca."""
         from engine import eventi as _ev
         try:
-            fin = _ev.finestra(_ev.leggi()["eventi"], time.time())
+            _dati = _ev.leggi()
+            fin = _ev.finestra(_dati["eventi"], time.time())
         except Exception:
-            return False
+            _dati, fin = {}, None
         if not fin:
+            if not _dati.get("ts") and self._filtro_acceso(bot, "magister_eventi") \
+                    and self._warn_once("eventi-senza-dato", "1"):
+                self.log_decision(sig.signals, "info",
+                                  "EVENTI MACRO: calendario non disponibile, veto non applicato",
+                                  symbol)
             return False
         quando = f"{fin['titolo']} alle {_ev.ora_it(fin['ts'])}"
         cfg = q("SELECT magister_enabled, magister_eventi FROM user_settings WHERE user_id=?",
@@ -2736,6 +2784,11 @@ class BotRunner(threading.Thread):
             return True
         sig.reason = f"{sig.reason or ''} · evento USA vicino: {quando}"
         return False
+
+    @staticmethod
+    def _filtro_acceso(bot, campo: str) -> bool:
+        r = q("SELECT * FROM user_settings WHERE user_id=?", (bot["user_id"],), one=True)
+        return bool(r and r["magister_enabled"] and r[campo])
 
     def _veto_cancello(self, bot, sig, symbol) -> bool:
         """        Chiuso: nessuna apertura. Aperto al rialzo: solo long; al ribasso: solo short.
@@ -2750,7 +2803,17 @@ class BotRunner(threading.Thread):
         try:
             st = _ca.leggi()["cancello"]
         except Exception:
-            return False
+            st = None
+        from engine.magister import SUITABILITY as _SUIT
+        _da_laterale = _SUIT.get(bot["strategy"], {}).get("trend") == "pause"
+        if (not st or not _ca.valido(st, time.time())) and not _da_laterale \
+                and self._filtro_acceso(bot, "magister_cancello"):
+            # filtro acceso ma senza un dato valido: si aspetta, non si apre alla cieca
+            if self._warn_once(f"cancello-assente-{symbol}", str(int(time.time() // 3600))):
+                self.log_decision(sig.signals, "veto",
+                                  "CANCELLO DI MERCATO: stato non disponibile, apertura "
+                                  "rinviata finche' non viene calcolato", symbol)
+            return True
         if not st:
             return False
         if not _ca.valido(st, time.time()):
@@ -2765,8 +2828,6 @@ class BotRunner(threading.Thread):
             return False
         cfg = q("SELECT magister_enabled, magister_cancello FROM user_settings WHERE user_id=?",
                 (bot["user_id"],), one=True)
-        from engine.magister import SUITABILITY as _SUIT
-        _da_laterale = _SUIT.get(bot["strategy"], {}).get("trend") == "pause"
         if cfg and cfg["magister_enabled"] and cfg["magister_cancello"] and not _da_laterale:
             if self._warn_once(f"cancello-{st['candela']}-{symbol}-{lato}", "1"):
                 self.log_decision(sig.signals, "veto",
@@ -3025,12 +3086,15 @@ class BotRunner(threading.Thread):
         Se invece l'ultimo movimento e' una chiusura — o non c'e' nessun trade — quella
         posizione sull'exchange non e' nostra: e' stata aperta altrove, e non la
         tocchiamo."""
-        _ap = q("SELECT ts FROM trades WHERE bot_id=? AND symbol=? AND realized_pnl IS "
-                "NULL ORDER BY id DESC LIMIT 1", (self.bot_id, symbol), one=True)
+        # una chiusura senza PnL recuperato resta una chiusura: la dice la causale
+        _ap = q("SELECT ts FROM trades WHERE bot_id=? AND symbol=? AND realized_pnl IS NULL "
+                "AND COALESCE(reason,'') NOT LIKE 'chiusa sull%' "
+                "ORDER BY id DESC LIMIT 1", (self.bot_id, symbol), one=True)
         if not _ap:
             return False
-        _ch = q("SELECT ts FROM trades WHERE bot_id=? AND symbol=? AND realized_pnl IS "
-                "NOT NULL ORDER BY id DESC LIMIT 1", (self.bot_id, symbol), one=True)
+        _ch = q("SELECT ts FROM trades WHERE bot_id=? AND symbol=? AND (realized_pnl IS NOT NULL "
+                "OR reason LIKE 'chiusa sull%') ORDER BY id DESC LIMIT 1",
+                (self.bot_id, symbol), one=True)
         return not _ch or (_ap["ts"] or 0) > (_ch["ts"] or 0)
 
     def _avvisa_una_volta(self, bot, chiave: str, testo: str):
@@ -4051,6 +4115,7 @@ class BotManager:
     _lock = threading.Lock()
 
     def __init__(self):
+        self._avvio = threading.RLock()
         self.runners: dict[int, BotRunner] = {}
 
     @classmethod
@@ -4061,11 +4126,12 @@ class BotManager:
             return cls._instance
 
     def start_bot(self, bot_id: int):
-        self.stop_bot(bot_id, mark=False)
-        q("UPDATE bots SET status='running', status_detail=NULL WHERE id=?", (bot_id,), commit=True)
-        r = BotRunner(bot_id)
-        self.runners[bot_id] = r
-        r.start()
+        with self._avvio:           # due richieste insieme non devono lasciare due motori
+            self.stop_bot(bot_id, mark=False)
+            q("UPDATE bots SET status='running', status_detail=NULL WHERE id=?", (bot_id,), commit=True)
+            r = BotRunner(bot_id)
+            self.runners[bot_id] = r
+            r.start()
 
     def stop_bot(self, bot_id: int, mark=True, wait: float = 0.0):
         """wait > 0: aspetta (fino a `wait` secondi) che il thread del runner esca.
@@ -4121,7 +4187,8 @@ class BotManager:
             try:
                 nowt = time.time()
                 # utenti con Magister abilitato + il loro intervallo personale
-                rows = q("SELECT user_id, magister_interval FROM user_settings WHERE magister_enabled=1")
+                rows = q("SELECT user_id, magister_interval FROM user_settings WHERE magister_enabled=1 "
+                         "OR user_id IN (SELECT user_id FROM bots WHERE magister_paused=1)")
                 for r in rows:
                     uid = r["user_id"]
                     interval = max(30, int(r["magister_interval"] or 180))
@@ -4130,8 +4197,8 @@ class BotManager:
                     if magister.magister_active(uid):
                         last_run[uid] = nowt
                         try:
-                            magister.run_for_user(uid)
-                            _ok_run[uid] = nowt
+                            if magister.run_for_user(uid) is not False:
+                                _ok_run[uid] = nowt
                         except Exception as e:
                             log.warning("magister utente %s: %s", uid, str(e)[:150])
                         _muto_da = nowt - _ok_run.get(uid, _avvio)

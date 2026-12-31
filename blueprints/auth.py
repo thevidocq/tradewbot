@@ -1,5 +1,6 @@
 from flask import Blueprint, request, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
+from security import impronta_password
 from db import q, now
 from logging_setup import log_auth, log_security
 import os, time, threading, hmac
@@ -11,6 +12,7 @@ _RL_FAILS: dict[str, list[float]] = {}
 _RL_WINDOW = max(30.0, float(os.environ.get("AUTH_RL_WINDOW", "300")))   # default 5 min
 _RL_MAX = max(1, int(os.environ.get("AUTH_RL_MAX", "8")))                # per (utente, IP)
 _RL_IP_MAX = max(_RL_MAX, int(os.environ.get("AUTH_RL_IP_MAX", "40")))   # per IP (backstop)
+_RL_UTENTE_MAX = max(_RL_MAX, 50)                                        # per utente, da ogni IP
 
 
 # validità dei codici monouso (giorni da quando la richiesta è stata approvata)
@@ -18,15 +20,8 @@ CODE_TTL_DAYS = max(1, int(os.environ.get("ACCESS_CODE_TTL_DAYS", "14")))
 
 
 def _client_ip() -> str:
-    """IP reale del client. PRIMA CF-Connecting-IP (impostato da Cloudflare, non
-    falsificabile dal client), POI X-Forwarded-For: XFF da solo è spoofabile da chi
-    raggiunge l'origin direttamente, e permetteva di azzerarsi il rate limit a piacere.
-    Stessa logica di access._real_ip."""
-    cf = request.headers.get("CF-Connecting-IP")
-    if cf:
-        return cf.strip()
-    xff = request.headers.get("X-Forwarded-For", "")
-    return (xff.split(",")[0].strip() if xff else request.remote_addr) or "?"
+    from security import ip_cliente
+    return ip_cliente()
 
 
 def _rl_blocked(key: str, max_fails: int = None) -> bool:
@@ -124,6 +119,8 @@ def register():
     session["user_id"] = uid
     session["username"] = username
     session["role"] = "user"
+    session["pw"] = impronta_password(q("SELECT password_hash FROM users WHERE id=?", (uid,),
+                                        one=True)["password_hash"])
     log_auth("register", username, uid, ok=True)
     return jsonify({"ok": True, "username": username})
 
@@ -141,9 +138,15 @@ def login():
     if _rl_blocked(f"ip:{ip}", _RL_IP_MAX):
         log_security("rate_limit_login", f"ip-wide, ip={ip}")
         return jsonify({"error": "troppi tentativi falliti: riprova tra qualche minuto"}), 429
+    # tetto per solo utente: ferma i tentativi distribuiti su molti indirizzi
+    if _rl_blocked(f"utente:{uname.lower()}", _RL_UTENTE_MAX):
+        log_security("rate_limit_login", f"utente, user={uname or '?'} ip={ip}")
+        return jsonify({"error": "troppi tentativi falliti per questo utente: "
+                                 "riprova tra qualche minuto"}), 429
     row = q("SELECT * FROM users WHERE username=?", (uname,), one=True)
     if not row or not check_password_hash(row["password_hash"], d.get("password") or ""):
         _rl_record_fail(ukey)
+        _rl_record_fail(f"utente:{uname.lower()}")
         _rl_record_fail(f"ip:{ip}")
         log_auth("login", uname or "?", None, ok=False, detail=f"credenziali errate ip={ip}")
         return jsonify({"error": "credenziali non valide"}), 401
@@ -151,9 +154,11 @@ def login():
         log_auth("login", uname, row["id"], ok=False, detail="account disattivato")
         return jsonify({"error": "account disattivato: contatta l'amministratore"}), 403
     _rl_reset(ukey)
+    _rl_reset(f"utente:{uname.lower()}")
     session["user_id"] = row["id"]
     session["username"] = row["username"]
     session["role"] = row["role"]
+    session["pw"] = impronta_password(row["password_hash"])
     log_auth("login", row["username"], row["id"], ok=True,
              detail=("admin" if row["role"] == "admin" else ""))
     return jsonify({"ok": True, "username": row["username"], "role": row["role"]})
@@ -199,6 +204,7 @@ def change_password():
     new = d.get("new") or ""
     if len(new) < 8:
         return jsonify({"error": "la nuova password deve avere almeno 8 caratteri"}), 400
-    q("UPDATE users SET password_hash=? WHERE id=?",
-      (generate_password_hash(new), session["user_id"]), commit=True)
+    nuovo_hash = generate_password_hash(new)
+    q("UPDATE users SET password_hash=? WHERE id=?", (nuovo_hash, session["user_id"]), commit=True)
+    session["pw"] = impronta_password(nuovo_hash)       # questa resta aperta, le altre no
     return jsonify({"ok": True})

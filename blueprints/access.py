@@ -42,9 +42,8 @@ def _cors(resp, origin):
 
 
 def _real_ip() -> str:
-    return (request.headers.get("CF-Connecting-IP")
-            or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-            or request.remote_addr or "")
+    from security import ip_cliente
+    return ip_cliente()
 
 
 def _cleanup_old():

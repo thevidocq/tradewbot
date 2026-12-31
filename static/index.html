@@ -206,7 +206,7 @@ canvas{width:100%;display:block}
 <div id="root"></div>
 <script type="text/babel" data-presets="env,react">
 const {useState, useEffect, useRef, useCallback} = React;
-const APP_VERSION = "v642";
+const APP_VERSION = "v643";
 let LANG = (() => {
   try {
     const qp = new URLSearchParams(location.search).get('lang');
@@ -275,7 +275,7 @@ const I18N = {
   'oggi':'today','domani':'tomorrow','lun':'Mon','mar':'Tue','mer':'Wed','gio':'Thu','ven':'Fri','sab':'Sat','dom':'Sun',
   'Eventi USA ad alto impatto dal calendario pubblico di ForexFactory. Con il veto acceso, nessuna nuova apertura da 30 minuti prima a 60 minuti dopo.':'High-impact US events from the public ForexFactory calendar. With the veto on, no new openings from 30 minutes before to 60 minutes after.',
   'Nessuna nuova apertura da 30 minuti prima a 60 minuti dopo gli eventi USA ad alto impatto (Fed, inflazione, lavoro), dal calendario pubblico di ForexFactory. Posizioni aperte e stop non sono toccati. Spento, i trade aperti vicino a un evento vengono solo annotati.':'No new openings from 30 minutes before to 60 minutes after high-impact US events (Fed, inflation, jobs), from the public ForexFactory calendar. Open positions and stops are not touched. When off, trades opened near an event are only annotated.',
-  'Posizioni non chiuse':'Positions not closed','Kill all non riuscito':'Kill all failed',
+  'fondi reali':'real funds','conto demo':'demo account','simulati':'simulated','Posizioni non chiuse':'Positions not closed','Kill all non riuscito':'Kill all failed',
   'Kill all: chiude tutto e ferma ogni bot':'Kill all: closes everything and stops every bot',
   'BTC 4h chiusa':'BTC 4h closed',
   'Momento di mercato: Indice Altcoin e BTC a 4 ore, confrontati con i risultati dei trade reali. Solo da guardare, nessun bot lo usa.':'Market conditions: Altcoin Index and BTC on 4 hours, compared with the results of real trades. For reference only, no bot uses it.',
@@ -4270,7 +4270,7 @@ function StatsPage({onBack}) {
       <h2 style={{margin:0}}>{t('Statistiche')}</h2>
       <div style={{display:'flex',gap:8,alignItems:'center'}}>
         <select value={botFilter} onChange={e=>setBotFilter(e.target.value)} style={{width:'auto'}}>
-          <option value="all">{t('Tutti i bot (aggregato)')}</option>
+          <option value="all">{t('Tutti i bot (aggregato)')}{st.misto?' · '+({reale:t('fondi reali'),demo:t('conto demo'),paper:t('simulati')})[st.comparto]:''}</option>
           {st.per_bot.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
         <div style={{display:'flex',gap:4}}>
@@ -5441,7 +5441,7 @@ function App() {
       </div>}
       {dash && <div>
         <div className="grid kpis">
-          <div className="panel kpi"><div className="lbl">{t('Equity totale')}</div>
+          <div className="panel kpi"><div className="lbl">{t('Equity totale')}{dash.misto?' · '+({reale:t('fondi reali'),demo:t('conto demo'),paper:t('simulati')})[dash.comparto]:''}</div>
             <div className="val">{fmt(dash.total_equity)} <span className="muted" style={{fontSize:12}}>USDT</span></div>
             <div className={'pnl '+(dash.total_pnl>=0?'up':'down')} style={{fontSize:12,marginTop:4}}>
               {t('{p} dall\'inizio (su {c} allocati)',{p:(dash.total_pnl>=0?'+':'')+fmt(dash.total_pnl),c:fmt(dash.total_capital,0)})}</div></div>

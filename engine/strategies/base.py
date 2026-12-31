@@ -4,6 +4,9 @@ import logging
 from dataclasses import dataclass
 
 log = logging.getLogger("strategy")
+# Scarto medio stimato, per lato, fra prezzo atteso e prezzo eseguito. Lo usano il costo
+# minimo delle strategie e il backtest.
+SLITTAMENTO = 0.0005
 _ATTESE_VISTE = {}
 
 
@@ -589,7 +592,9 @@ class Strategy:
             return 0.0
         mult = float(self.p.get("min_tp_fee_mult", 1.5))   # margine sopra il pareggio fee
         # roundtrip ~ 2x fee sul nozionale -> in termini di prezzo: entry * fee * 2
-        return entry * fee * 2 * mult
+        # e in ogni caso non sotto il costo intero, slittamento compreso: altrimenti il trade
+        # perderebbe anche arrivando al target
+        return max(entry * fee * 2 * mult, entry * 2 * (fee + SLITTAMENTO) * 1.1)
 
     def tp_ok(self, entry: float, tp_distance: float) -> tuple[bool, float, str]:
         """Valuta un TP proposto (come distanza di prezzo) contro il pavimento fee.
