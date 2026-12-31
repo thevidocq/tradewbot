@@ -161,6 +161,22 @@ CREATE TABLE IF NOT EXISTS closed_hist_used (
     used_at INTEGER NOT NULL
 );
 
+-- Ordini d'apertura inviati e non ancora scritti come trade e posizione. La riga nasce prima
+-- dell'invio e sparisce a scrittura avvenuta: se resta, l'esito va chiesto all'exchange.
+CREATE TABLE IF NOT EXISTS ordini_apertura (
+    client_id TEXT PRIMARY KEY,
+    bot_id INTEGER NOT NULL REFERENCES bots(id),
+    symbol TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    ref_price REAL,
+    stop_loss REAL,
+    take_profit REAL,
+    reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ordini_apertura ON ordini_apertura(bot_id, symbol);
+
 CREATE TABLE IF NOT EXISTS sl_cooldown (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bot_id INTEGER NOT NULL REFERENCES bots(id),

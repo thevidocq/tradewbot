@@ -491,9 +491,32 @@ def capital_status():
 def kill_all():
     trigger_kill_switch(current_user_id(), "Kill switch manuale")
     mgr = BotManager.get()
-    for row in q("SELECT id FROM bots WHERE user_id=?", (current_user_id(),)):
-        mgr.stop_bot(row["id"], mark=False)
-    return jsonify({"ok": True})
+    bots_ = [r["id"] for r in q("SELECT id FROM bots WHERE user_id=?", (current_user_id(),))]
+    vivi = [mgr.runners.get(b) for b in bots_]
+    for bid in bots_:
+        mgr.stop_bot(bid, mark=False)
+    for r in vivi:                      # un'apertura gia' in corso deve finire di scriversi
+        if r and r.is_alive():
+            r.join(timeout=5)
+    from engine.manager import manual_close
+    # Fermare i bot non chiude niente: le posizioni si chiudono qui, una per una. Quella che
+    # non si chiude viene riportata e torna in gestione al suo bot.
+    chiuse, errori = 0, []
+    for p in q("SELECT bot_id, symbol FROM positions WHERE user_id=? AND qty>0",
+               (current_user_id(),)):
+        try:
+            manual_close(p["bot_id"], p["symbol"])
+        except Exception as e:
+            errori.append({"symbol": p["symbol"], "errore": str(e)[:160]})
+        ancora = q("SELECT 1 FROM positions WHERE bot_id=? AND symbol=? AND qty>0",
+                   (p["bot_id"], p["symbol"]), one=True)
+        if not ancora:
+            chiuse += 1
+        elif not errori or errori[-1]["symbol"] != p["symbol"]:
+            errori.append({"symbol": p["symbol"], "errore": "posizione ancora aperta"})
+    if errori:
+        mgr.riprendi_gestione(current_user_id())
+    return jsonify({"ok": not errori, "chiuse": chiuse, "errori": errori})
 
 
 # ---------- bots ----------
@@ -892,6 +915,7 @@ def delete_bot(bot_id):
         return jsonify({"error": "bot con posizione aperta: chiuderla prima"}), 409
     for t in ("decisions", "equity_snapshots", "trades", "positions"):
         q(f"DELETE FROM {t} WHERE bot_id=?", (bot_id,), commit=True)
+    q("DELETE FROM ordini_apertura WHERE bot_id=?", (bot_id,), commit=True)
     q("DELETE FROM bots WHERE id=? AND user_id=?", (bot_id, current_user_id()), commit=True)
     log_bot("delete", bot_id, current_user_id(), detail=b.get("name",""))
     return jsonify({"ok": True})

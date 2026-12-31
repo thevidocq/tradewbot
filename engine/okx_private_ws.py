@@ -242,16 +242,14 @@ class OKXPrivateChannel:
 
     def _rest_positions_by_type(self) -> list | None:
         from engine.exchange_okx import _iso_ts
-        _rows, _ok_uno = [], False
+        _rows = []
         for _it in ("SWAP", "FUTURES"):
             _r = self._rest_positions_one(_it, _iso_ts)
             if _r is None:
-                continue
-            _ok_uno = True
+                # Snapshot incompleto: le posizioni del tipo non letto sembrerebbero chiuse.
+                return None
             _rows.extend(_r)
-        # F10: se NESSUNA delle due letture e' riuscita non si sa niente, e lo specchio
-        # non si tocca. Se almeno una e' riuscita, quel che si e' letto e' reale.
-        return _rows if _ok_uno else None
+        return _rows
 
     def _rest_positions_one(self, inst_type: str, _iso_ts) -> list | None:
         path = f"/api/v5/account/positions?instType={inst_type}"
@@ -280,11 +278,18 @@ class OKXPrivateChannel:
         return data.get("data") or []
 
     def _resync(self):
+        _inizio = time.time()
         rows = self._rest_positions()
         if rows is None:
             return        # F10: "non ho potuto chiedere" non e' "non c'e'": non si svuota nulla
         with self._lock:
             _nuove = {r.get("instId"): r for r in rows if r and r.get("instId")}
+            # L'endpoint REST puo' essere in ritardo sul canale: a parita' di contratto
+            # vince la riga piu' recente, anche quando dice che la posizione e' chiusa.
+            for _i, _r in self._positions.items():
+                _ut_r, _ut_n = _f(_r.get("uTime")), _f((_nuove.get(_i) or {}).get("uTime"))
+                if _i in _nuove and _ut_r and _ut_n and _ut_r > _ut_n:
+                    _nuove[_i] = _r
             for _i, _r in self._positions.items():
                 if _f(_r.get("pos")) != 0 and _f((_nuove.get(_i) or {}).get("pos")) == 0:
                     self._chiuse.setdefault(_i, time.time())
@@ -293,7 +298,8 @@ class OKXPrivateChannel:
                     self._chiuse.pop(_i, None)
             self._positions = _nuove
             self._ready.add("positions")
-            self._dirty.clear()
+            for _i in [k for k, t in self._dirty.items() if t < _inizio]:
+                self._dirty.pop(_i, None)     # quelle nate durante la lettura restano
             self._last_resync = time.time()
         log.info("OKX %s: risincronia REST — %s posizioni sullo specchio", self.tag,
                  len(rows))

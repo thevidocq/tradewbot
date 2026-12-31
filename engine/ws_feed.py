@@ -55,6 +55,10 @@ def _make_handler(key):
                     if kl and kl[-1][0] == bar[0]:
                         kl[-1] = bar                      # candela corrente aggiornata
                     elif not kl or bar[0] > kl[-1][0]:
+                        if _salto(kl, bar[0]):
+                            _butta(key, "candele mancanti")
+                            _subscribed.discard(key)
+                            return
                         kl.append(bar)                    # nuova candela
                         if len(kl) > BUFFER_MAX:
                             del kl[:len(kl) - BUFFER_MAX]
@@ -168,6 +172,20 @@ def _parse_rows(exchange: str, msg: dict) -> list:
     return out
 
 
+def _salto(kl: list, ts) -> bool:
+    """La candela in arrivo lascia un buco rispetto all'ultima del buffer?"""
+    if len(kl) < 3:
+        return False
+    passo = min(kl[i][0] - kl[i - 1][0] for i in range(max(1, len(kl) - 5), len(kl)))
+    return passo > 0 and ts - kl[-1][0] > passo
+
+
+def _butta(key, perche: str):
+    """Scarta un buffer non piu' affidabile: la prossima lettura riparte dal REST."""
+    if _buffers.pop(key, None) is not None:
+        log.warning("ws: buffer %s scartato (%s), si rilegge lo storico", key, perche)
+
+
 def _merge(key, rows, inst: str = ""):
     """Aggiorna la candela corrente o appende la nuova. Stessa semantica del Bybit path."""
     if not rows:
@@ -185,6 +203,9 @@ def _merge(key, rows, inst: str = ""):
             if kl and kl[-1][0] == row[0]:
                 kl[-1] = row                      # stessa candela: aggiorna
             elif not kl or row[0] > kl[-1][0]:
+                if _salto(kl, row[0]):
+                    _butta(key, "candele mancanti")
+                    return
                 kl.append(row)                    # candela nuova
                 if len(kl) > BUFFER_MAX:
                     del kl[:-BUFFER_MAX]
@@ -230,6 +251,7 @@ class _RawFeed:
 
     def _loop(self):
         backoff = 1
+        _gia_connesso = False
         while not self._halt.is_set():
             try:
                 import websocket
@@ -241,6 +263,14 @@ class _RawFeed:
                 cands = _ws_urls(self.exchange, self.network)
                 url = cands[self._url_i % len(cands)]
                 self.ws = websocket.create_connection(url, timeout=20)
+                # Durante la caduta si sono perse candele, o l'ultima e' rimasta a meta':
+                # lo storico va riletto. Alla prima connessione solo se il seed e' vecchio.
+                with _lock:
+                    for _k in list(self.subs.values()):
+                        _b = _buffers.get(_k)
+                        if _b and (_gia_connesso or time.time() - _b["updated"] > 5):
+                            _butta(_k, "riconnessione")
+                _gia_connesso = True
                 if self._url_i:
                     log.info("ws %s: connesso su %s (candidato %d/%d)",
                              self.exchange, url, self._url_i % len(cands) + 1, len(cands))
@@ -298,16 +328,20 @@ def _subscribe_raw(symbol, interval, category, testnet, exchange, network, demo)
         return False
     with _sub_lock:
         with _lock:
-            if key not in _buffers:
-                from engine.exchange import get_klines as rest_klines
-                try:
-                    seed = rest_klines(symbol, interval, 200, category, testnet,
-                                       exchange, demo=demo, network=network)
-                except Exception as e:
-                    log.warning("seed REST %s (%s) fallito, escluso per %ss: %s",
-                                symbol, exchange, BAD_TTL_S, str(e)[:120])
-                    _bad[key] = time.time()
-                    return False
+            _manca = key not in _buffers
+        if _manca:
+            # lettura di rete FUORI da `_lock`: altrimenti una moneta lenta ferma le
+            # candele, e quindi stop software e trailing, di tutti gli altri bot
+            from engine.exchange import get_klines as rest_klines
+            try:
+                seed = rest_klines(symbol, interval, 200, category, testnet,
+                                   exchange, demo=demo, network=network)
+            except Exception as e:
+                log.warning("seed REST %s (%s) fallito, escluso per %ss: %s",
+                            symbol, exchange, BAD_TTL_S, str(e)[:120])
+                _bad[key] = time.time()
+                return False
+            with _lock:
                 _buffers[key] = {"klines": seed, "updated": time.time(),
                                  "inst": args.get("instId") or ""}
         fk = (exchange, (network or "").lower())
