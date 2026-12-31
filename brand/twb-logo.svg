@@ -1,0 +1,43 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A2130"/>
+      <stop offset="100%" stop-color="#0B0E14"/>
+    </linearGradient>
+    <linearGradient id="wht" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D7DEEC"/>
+    </linearGradient>
+    <linearGradient id="amb" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F0B257"/>
+      <stop offset="100%" stop-color="#E8901F"/>
+    </linearGradient>
+    <clipPath id="sq"><rect x="8" y="8" width="1008" height="1008" rx="232"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="1008" height="1008" rx="232" fill="url(#bg)"/>
+  <g clip-path="url(#sq)" stroke="#E8A33D" stroke-width="1" opacity="0.05">
+    <line x1="0" y1="128" x2="1024" y2="128"/><line x1="0" y1="256" x2="1024" y2="256"/>
+    <line x1="0" y1="384" x2="1024" y2="384"/><line x1="0" y1="512" x2="1024" y2="512"/>
+    <line x1="0" y1="640" x2="1024" y2="640"/><line x1="0" y1="768" x2="1024" y2="768"/>
+    <line x1="0" y1="896" x2="1024" y2="896"/>
+    <line x1="128" y1="0" x2="128" y2="1024"/><line x1="256" y1="0" x2="256" y2="1024"/>
+    <line x1="384" y1="0" x2="384" y2="1024"/><line x1="512" y1="0" x2="512" y2="1024"/>
+    <line x1="640" y1="0" x2="640" y2="1024"/><line x1="768" y1="0" x2="768" y2="1024"/>
+    <line x1="896" y1="0" x2="896" y2="1024"/>
+  </g>
+  <rect x="26" y="26" width="972" height="972" rx="214" fill="none" stroke="#C8862E" stroke-width="3" opacity="0.45"/>
+  <g fill="url(#wht)">
+    <rect x="132" y="332" width="200" height="70" rx="10"/>
+    <rect x="197" y="332" width="70" height="360" rx="10"/>
+  </g>
+  <path fill="url(#amb)" d="M359,392 L425,392 L477,692 L411,692 Z M411,692 L477,692 L545,520 L479,520 Z M479,520 L545,520 L613,692 L547,692 Z M547,692 L613,692 L665,392 L599,392 Z"/>
+  <g fill="url(#wht)">
+    <rect x="692" y="332" width="200" height="70" rx="10"/>
+    <rect x="692" y="477" width="200" height="70" rx="10"/>
+    <rect x="692" y="622" width="200" height="70" rx="10"/>
+    <rect x="692" y="332" width="70"  height="360" rx="10"/>
+    <rect x="822" y="332" width="70"  height="215" rx="10"/>
+    <rect x="822" y="477" width="70"  height="215" rx="10"/>
+  </g>
+  <rect x="722" y="724" width="140" height="22" rx="6" fill="url(#amb)"/>
+</svg>

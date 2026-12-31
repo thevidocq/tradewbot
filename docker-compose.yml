@@ -1,0 +1,36 @@
+services:
+  tradewbot:
+    build: .
+    container_name: tradewbot
+    ports:
+      - "127.0.0.1:5050:5000"
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - FERNET_KEY=${FERNET_KEY}
+      - BYBIT_TESTNET=${BYBIT_TESTNET:-1}
+      - BACKTEST_WORKERS=${BACKTEST_WORKERS:-2}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - AUTH_RL_MAX=${AUTH_RL_MAX:-8}
+      - AUTH_RL_WINDOW=${AUTH_RL_WINDOW:-300}
+      - COOKIE_SECURE=${COOKIE_SECURE:-1}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_MAX_BYTES=${LOG_MAX_BYTES:-5242880}
+      - LOG_BACKUPS=${LOG_BACKUPS:-5}
+      # --- richieste d'accesso / email ---
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - SMTP_FROM_NAME=${SMTP_FROM_NAME:-TRADEWBOT}
+      - APP_PUBLIC_URL=${APP_PUBLIC_URL:-}
+      - LANDING_ORIGIN=${LANDING_ORIGIN:-https://tradewbot.com}
+      - ACCESS_ENDPOINT_MODE=${ACCESS_ENDPOINT_MODE:-local}
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      # permette al container di raggiungere servizi sull'host (es. Ollama) via
+      # http://host.docker.internal:PORT anche su Linux (su Mac/Windows è automatico)
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TRADEWBOT — Rules-based crypto trading bots</title>
+<meta name="description" content="Automated trading bots for Bybit that run deterministic strategies with risk checks applied before every order. You stay in control. Not financial advice.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Sora:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0B0E14; --panel:#121722; --panel2:#1A2130; --line:#232B3D;
+    --txt:#D7DEEC; --dim:#7C8AA5; --amber:#E8A33D; --amber-dim:#8a6526;
+    --up:#3DD68C; --down:#F0556B;
+    --mono:'IBM Plex Mono',monospace; --sans:'Sora',sans-serif;
+    --maxw:1180px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--ink);color:var(--txt);font-family:var(--sans);
+    font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:
+      radial-gradient(900px 500px at 78% -8%, rgba(232,163,61,.10), transparent 60%),
+      radial-gradient(700px 600px at 8% 12%, rgba(61,214,140,.05), transparent 60%),
+      linear-gradient(var(--line) 1px, transparent 1px) 0 0/100% 64px,
+      linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0/64px 100%;
+    opacity:.35;-webkit-mask-image:linear-gradient(180deg,#000,transparent 85%);
+            mask-image:linear-gradient(180deg,#000,transparent 85%);
+  }
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px;position:relative;z-index:1}
+  .mono{font-family:var(--mono)}
+  .eyebrow{font-family:var(--mono);font-size:11.5px;letter-spacing:2.5px;text-transform:uppercase;color:var(--amber)}
+  .dim{color:var(--dim)}
+  .up{color:var(--up)} .down{color:var(--down)}
+  a{color:inherit;text-decoration:none}
+
+  nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(10px);
+      background:rgba(11,14,20,.72);border-bottom:1px solid var(--line)}
+  .nav-in{max-width:var(--maxw);margin:0 auto;padding:13px 24px;display:flex;align-items:center;justify-content:space-between}
+  .logo{font-weight:800;font-size:18px;letter-spacing:1.5px;text-transform:uppercase}
+  .logo b{color:var(--amber);font-weight:800}
+  .logo .ai{text-transform:none;color:var(--amber)}
+  .nav-links{display:flex;gap:26px;align-items:center}
+  .nav-links a{color:var(--dim);font-size:14px;transition:color .2s}
+  .nav-links a:hover{color:var(--txt)}
+  .btn{font-family:var(--sans);font-weight:600;font-size:14.5px;cursor:pointer;border-radius:9px;
+       padding:10px 20px;border:1px solid var(--line);background:transparent;color:var(--txt);
+       transition:transform .15s, border-color .2s, background .2s; display:inline-block}
+  .btn:hover{transform:translateY(-1px);border-color:var(--amber-dim)}
+  .btn-amber{background:var(--amber);color:#1a1206;border-color:var(--amber)}
+  .btn-amber:hover{background:#f0b257;box-shadow:0 8px 28px -10px rgba(232,163,61,.6)}
+  .nav-cta{padding:8px 16px}
+
+  header.hero{padding:74px 0 30px}
+  .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:54px;align-items:center}
+  h1{font-size:clamp(38px,5.4vw,62px);line-height:1.04;font-weight:800;letter-spacing:-1.2px}
+  h1 .glow{color:var(--amber)}
+  .hero p.sub{margin-top:22px;font-size:18.5px;color:var(--dim);max-width:34ch;line-height:1.6}
+  .hero-cta{margin-top:32px;display:flex;gap:14px;flex-wrap:wrap}
+  .hero-meta{margin-top:30px;display:flex;gap:26px;flex-wrap:wrap;font-family:var(--mono);font-size:12.5px;color:var(--dim)}
+  .hero-meta b{color:var(--txt);font-weight:600}
+
+  .console{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+           border-radius:14px;overflow:hidden;box-shadow:0 40px 80px -40px rgba(0,0,0,.8)}
+  .console-bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);background:rgba(0,0,0,.2)}
+  .dotrow{display:flex;gap:6px}
+  .dotrow i{width:9px;height:9px;border-radius:50%;background:var(--line);display:block}
+  .console-bar .t{font-family:var(--mono);font-size:11px;color:var(--dim);margin-left:6px;letter-spacing:.5px}
+  .console-bar .live{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--up);display:flex;align-items:center;gap:6px}
+  .console-bar .live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 0 rgba(61,214,140,.6);animation:beat 1.8s infinite}
+  .stream{font-family:var(--mono);font-size:12.5px;padding:14px 16px;height:236px;overflow:hidden;position:relative;line-height:1.85}
+  .stream .ln{display:flex;gap:9px;white-space:nowrap;opacity:0;transform:translateY(6px);animation:lineIn .4s forwards}
+  .stream .ts{color:#56627d}
+  .stream .sym{color:var(--txt);font-weight:500}
+  .stream .ok{color:var(--up)} .stream .veto{color:var(--down)} .stream .am{color:var(--amber)}
+  .stream::after{content:"";position:absolute;left:0;right:0;bottom:0;height:60px;background:linear-gradient(transparent,var(--panel))}
+
+  .botcard{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 16px}
+  .bc-head{display:flex;align-items:center;justify-content:space-between}
+  .bc-name{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px}
+  .pulse{width:9px;height:9px;border-radius:50%;background:var(--up);box-shadow:0 0 0 0 rgba(61,214,140,.6);animation:beat 2s infinite;display:inline-block}
+  .bc-sym{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+  .bc-sub{display:flex;align-items:center;gap:9px;margin-top:7px;font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+  .bc-sub .sep{opacity:.45}
+  .bc-equity{margin-top:13px;display:flex;align-items:baseline;justify-content:space-between}
+  .bc-equity .v{font-family:var(--mono);font-size:25px;letter-spacing:-.5px}
+  .bc-equity .pnl{font-family:var(--mono);font-size:14px}
+  .spark{margin-top:11px;height:42px;width:100%}
+  .tags{display:flex;gap:7px;margin-top:11px;flex-wrap:wrap}
+  .tag{font-family:var(--mono);font-size:10px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .tag.lev{color:var(--amber);border-color:var(--amber-dim)}
+  .tag.live{color:var(--amber);background:rgba(232,163,61,.1);border-color:transparent}
+
+  .ticker{margin-top:46px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+          overflow:hidden;background:rgba(18,23,34,.5)}
+  .ticker-track{display:flex;gap:42px;white-space:nowrap;font-family:var(--mono);font-size:13px;
+                padding:12px 0;width:max-content;animation:scrollx 38s linear infinite}
+  .ticker-track span{color:var(--dim)}
+  .ticker-track b{color:var(--txt);font-weight:500}
+
+  section{padding:96px 0;position:relative}
+  .sec-head{max-width:680px}
+  .sec-head h2{font-size:clamp(28px,3.6vw,42px);font-weight:700;letter-spacing:-.6px;margin-top:14px;line-height:1.12}
+  .sec-head p{margin-top:16px;color:var(--dim);font-size:17.5px}
+
+  .thesis{text-align:center}
+  .thesis .big{max-width:880px;margin:0 auto;font-size:clamp(26px,3.6vw,40px);font-weight:700;line-height:1.28;letter-spacing:-.5px}
+  .thesis .big em{font-style:normal;color:var(--amber)}
+
+  .grid-strat{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:48px}
+  .scard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;transition:transform .2s,border-color .2s}
+  .scard:hover{transform:translateY(-3px);border-color:var(--amber-dim)}
+  .scard .k{font-family:var(--mono);font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--amber)}
+  .scard h3{font-size:20px;font-weight:600;margin-top:9px}
+  .scard p{color:var(--dim);font-size:14.5px;margin-top:9px;line-height:1.55}
+  .scard .meta{font-family:var(--mono);font-size:11px;color:#56627d;margin-top:14px;border-top:1px solid var(--line);padding-top:11px}
+
+  .risk{background:linear-gradient(180deg,rgba(18,23,34,.6),transparent)}
+  .risk-grid{display:grid;grid-template-columns:1fr 1fr;gap:54px;align-items:center;margin-top:10px}
+  .checklist{display:flex;flex-direction:column;gap:2px}
+  .check{display:flex;gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}
+  .check:last-child{border-bottom:0}
+  .check .mark{flex:none;width:26px;height:26px;border-radius:7px;border:1px solid var(--amber-dim);
+               display:flex;align-items:center;justify-content:center;color:var(--amber);background:rgba(232,163,61,.08)}
+  .check .mark svg{width:14px;height:14px}
+  .check h4{font-size:15.5px;font-weight:600}
+  .check p{color:var(--dim);font-size:13.5px;margin-top:3px}
+  .risk-panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px}
+  .risk-panel .lbl{font-family:var(--mono);font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--amber)}
+  .risk-panel .veto-line{font-family:var(--mono);font-size:12px;margin-top:18px;padding:12px 14px;border-radius:9px;
+             background:rgba(240,85,107,.07);border:1px solid rgba(240,85,107,.25);color:var(--down)}
+  .risk-panel .veto-line .dimt{color:var(--dim)}
+  .risk-panel .ok-line{font-family:var(--mono);font-size:12px;margin-top:10px;padding:12px 14px;border-radius:9px;
+             background:rgba(61,214,140,.06);border:1px solid rgba(61,214,140,.22);color:var(--up)}
+  .risk-panel .ok-line .dimt{color:var(--dim)}
+
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:48px}
+  .step .n{font-family:var(--mono);font-size:13px;color:var(--amber);letter-spacing:2px}
+  .step .bar{height:2px;background:var(--line);margin:14px 0 18px;position:relative;overflow:hidden}
+  .step .bar i{position:absolute;inset:0;width:38%;background:var(--amber);display:block}
+  .step h3{font-size:19px;font-weight:600}
+  .step p{color:var(--dim);font-size:14.5px;margin-top:9px}
+
+  .feat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:48px}
+  .feat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:18px;transition:border-color .2s}
+  .feat:hover{border-color:var(--amber-dim)}
+  .feat .ic{color:var(--amber);margin-bottom:12px}
+  .feat .ic svg{width:22px;height:22px}
+  .feat h4{font-size:15px;font-weight:600}
+  .feat p{color:var(--dim);font-size:13px;margin-top:6px;line-height:1.5}
+
+  .cta-band{background:linear-gradient(120deg,var(--panel2),var(--panel));border:1px solid var(--line);
+            border-radius:18px;padding:60px 40px;text-align:center;position:relative;overflow:hidden}
+  .cta-band::before{content:"";position:absolute;inset:0;background:radial-gradient(500px 240px at 50% -20%,rgba(232,163,61,.16),transparent 70%)}
+  .cta-band h2{font-size:clamp(28px,4vw,44px);font-weight:800;letter-spacing:-.8px;position:relative}
+  .cta-band p{color:var(--dim);font-size:18px;margin-top:14px;position:relative}
+  .cta-band .hero-cta{justify-content:center;margin-top:28px;position:relative}
+
+  footer{border-top:1px solid var(--line);padding:46px 0 60px;margin-top:30px}
+  .foot-grid{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap;align-items:flex-start}
+  footer .disc{max-width:600px;font-size:12.5px;color:#56627d;line-height:1.7;font-family:var(--mono)}
+  footer .links{display:flex;gap:24px;font-size:14px;color:var(--dim);flex-wrap:wrap}
+
+  .reveal{opacity:0;transform:translateY(22px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
+  .reveal.in{opacity:1;transform:none}
+
+  @keyframes beat{0%{box-shadow:0 0 0 0 rgba(61,214,140,.5)}70%{box-shadow:0 0 0 8px rgba(61,214,140,0)}100%{box-shadow:0 0 0 0 rgba(61,214,140,0)}}
+  @keyframes lineIn{to{opacity:1;transform:none}}
+  @keyframes scrollx{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+  @keyframes barslide{0%{left:-40%}100%{left:100%}}
+
+  @media (max-width:900px){
+    .hero-grid{grid-template-columns:1fr;gap:40px}
+    .hero p.sub{max-width:none}
+    .risk-grid{grid-template-columns:1fr;gap:34px}
+    .grid-strat{grid-template-columns:1fr 1fr}
+    .steps{grid-template-columns:1fr}
+    .feat-grid{grid-template-columns:1fr 1fr}
+    .nav-links a:not(.nav-cta){display:none}
+    section{padding:72px 0}
+  }
+  @media (max-width:560px){
+    .grid-strat,.feat-grid{grid-template-columns:1fr}
+    h1{font-size:36px}
+    .cta-band{padding:44px 22px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+    .reveal{opacity:1;transform:none}
+    html{scroll-behavior:auto}
+  }
+</style>
+
+<style>
+.lang-switch{position:fixed;top:14px;right:16px;z-index:200;display:flex;gap:0;
+  border:1px solid var(--line);border-radius:8px;overflow:hidden;background:rgba(11,14,20,.8);backdrop-filter:blur(8px)}
+.lang-switch button{font-family:var(--mono);font-size:12px;letter-spacing:1px;padding:6px 11px;border:0;
+  background:transparent;color:var(--dim);cursor:pointer;transition:.15s}
+.lang-switch button.on{background:var(--amber);color:#1a1206}
+.lang-switch button:not(.on):hover{color:var(--txt)}
+.page[hidden]{display:none}
+</style>
+</head>
+<body>
+
+<div class="lang-switch" role="group" aria-label="Language">
+  <button data-setlang="en" class="on">EN</button>
+  <button data-setlang="it">IT</button>
+</div>
+<div class="page" data-lang="en">
+
+<nav>
+  <div class="nav-in">
+    <div class="logo">Trade<b>wbot</b></div>
+    <div class="nav-links">
+      <a href="#strategies-en">Strategies</a>
+      <a href="#risk-en">Risk controls</a>
+      <a href="#how-en">How it works</a>
+      <a href="#access-en" class="btn btn-amber nav-cta">Request access</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div class="reveal in">
+        <span class="eyebrow">Bybit e Bitget · Spot + Perpetual</span>
+        <h1>Trade by rules,<br>not by <span class="glow">feel</span>.</h1>
+        <p class="sub">Bots that run deterministic strategies on Bybit and Bitget, with risk checks applied before every order. You stay in control — test in paper mode first, go live when you are ready.</p>
+        <div class="hero-cta">
+          <a href="#access-en" class="btn btn-amber">Request access</a>
+          <a href="#how-en" class="btn">See how it works</a>
+        </div>
+        <div class="hero-meta">
+          <div><b>7</b> strategies</div>
+          <div><b>Paper</b> &amp; demo modes</div>
+          <div><b>You</b> stay in control</div>
+        </div>
+      </div>
+
+      <div class="reveal in" style="transition-delay:.12s">
+        <div class="console">
+          <div class="console-bar">
+            <div class="dotrow"><i></i><i></i><i></i></div>
+            <span class="t">decision-engine · live</span>
+            <span class="live">scanning</span>
+          </div>
+          <div class="stream" id="stream-en"></div>
+        </div>
+
+        <div class="botcard">
+          <div class="bc-head">
+            <div class="bc-name"><span class="pulse"></span>trend-AUTO</div>
+            <span class="bc-sym">AUTO</span>
+          </div>
+          <div class="bc-sub">
+            <span style="color:var(--amber)">$</span>
+            <span>41 trades</span><span class="sep">·</span>
+            <span class="up">WR 43.5%</span>
+          </div>
+          <div class="bc-equity">
+            <div class="v">1004.07 <span class="bc-sym">USDT</span></div>
+            <div class="pnl up">+0.41%</div>
+          </div>
+          <svg class="spark" viewBox="0 0 320 42" preserveAspectRatio="none">
+            <polyline fill="none" stroke="#3DD68C" stroke-width="1.6"
+              points="0,30 26,28 52,31 78,24 104,26 130,18 156,22 182,14 208,17 234,9 260,13 286,7 320,4"/>
+          </svg>
+          <div class="tags">
+            <span class="tag">trend</span>
+            <span class="tag">linear</span>
+            <span class="tag lev">5x</span>
+            <span class="tag live">LIVE</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ticker">
+    <div class="ticker-track" id="ticker-en"></div>
+  </div>
+</header>
+
+<section class="thesis">
+  <div class="wrap reveal">
+    <span class="eyebrow">The idea</span>
+    <p class="big" style="margin-top:22px">Most bots leave risk management entirely to you. TRADEWBOT runs every order through a <em>risk check first</em> — so a misconfigured trade is more likely to be caught before it reaches the exchange.</p>
+  </div>
+</section>
+
+<section id="strategies-en">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Seven ways to read the market</span>
+      <h2>A strategy for different conditions.</h2>
+      <p>Each bot runs a specific, transparent logic with parameters you can tune and backtest. No black box: the decision log shows why it entered and why it exited.</p>
+    </div>
+    <div class="grid-strat">
+      <div class="scard reveal">
+        <div class="k">Trend</div>
+        <h3>Follows directional moves</h3>
+        <p>Donchian breakout confirmed by EMA and ADX. Two-stage trailing stop: wider while a move develops, tighter once well in profit.</p>
+        <div class="meta">15m · adaptive ATR trailing</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.05s">
+        <div class="k">Scalper</div>
+        <h3>Short holds, fast timeframes</h3>
+        <p>Fast EMA cross with a minimum hold so it does not react to the first bit of noise. Built for choppy markets.</p>
+        <div class="meta">1–5m · EMA 5/13</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s">
+        <div class="k">Mean Reversion</div>
+        <h3>Trades price extremes</h3>
+        <p>Bollinger Bands + RSI: enters at the extremes, aims to exit on the move back toward the mean. ADX filter to skip strong trends.</p>
+        <div class="meta">Bollinger · RSI · divergence</div>
+      </div>
+      <div class="scard reveal">
+        <div class="k">Grid</div>
+        <h3>Works range-bound markets</h3>
+        <p>A grid of orders across a range: buy lower, sell higher, repeat. Turns oscillation into activity without predicting direction.</p>
+        <div class="meta">Range · laddered orders</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.05s">
+        <div class="k">DCA</div>
+        <h3>Averages in over time</h3>
+        <p>Scheduled or dip-based accumulation, to lower the average entry with a method instead of emotion.</p>
+        <div class="meta">Scheduled accumulation</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s">
+        <div class="k">Momentum Rotation</div>
+        <h3>Holds relative strength</h3>
+        <p>Ranks your universe by momentum and holds the strongest names while their strength persists, rotating when leadership changes. Few trades, multi-day holds.</p>
+        <div class="meta">1h · cross-sectional momentum</div>
+      </div>
+      <div class="scard reveal">
+        <div class="k">Swing</div>
+        <h3>Buys the pullback in a trend</h3>
+        <p>Higher-timeframe craft: enters on a pullback inside an established trend, structural stop beyond the swing point, target at a fixed R multiple.</p>
+        <div class="meta">4h · trend + pullback + trigger</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s;border-color:var(--amber-dim)">
+        <div class="k" style="color:var(--txt)">AUTO</div>
+        <h3>Multi-symbol scanning</h3>
+        <p>You do not pick the asset: the bot scans the more liquid symbols, ranks signals by strength and acts only on the best. A blacklist removes what is not working.</p>
+        <div class="meta">Top liquidity · signal ranking</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="risk-en" class="risk">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Risk controls</span>
+      <h2>Risk checks before every order.</h2>
+      <p>Not a warning you can ignore — a set of checks that run before an order is sent. They are designed to catch common configuration mistakes. They reduce risk; they do not remove it.</p>
+    </div>
+    <div class="risk-grid" style="margin-top:46px">
+      <div class="checklist reveal">
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>No leverage without a stop-loss</h4><p>A leveraged position with no stop-loss is not allowed by default.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Liquidation buffer</h4><p>If the stop sits too close to the liquidation price, the order is rejected before it is sent.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Per-position margin cap</h4><p>No position exceeds the share of capital you set, even when adding entries on the same symbol.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Daily-loss kill switch</h4><p>Past the loss threshold you set, the bot suspends new entries for the day.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>One position per symbol</h4><p>No duplicate exposure on the same symbol across bots, so total exposure stays tracked.</p></div>
+        </div>
+      </div>
+      <div class="risk-panel reveal" style="transition-delay:.1s">
+        <div class="lbl">Logged &amp; transparent</div>
+        <p style="color:var(--dim);font-size:14.5px;margin-top:14px;line-height:1.6">Every order passes the risk check before reaching the exchange. When a rule triggers, it is written to your decision log with the reason — so you can see exactly what happened and why.</p>
+        <div class="ok-line"><span class="dimt">14:21:07</span> SOLUSDT &nbsp;OPEN long &nbsp;<span class="dimt">breakout · checks passed</span></div>
+        <div class="veto-line"><span class="dimt">14:22:07</span> ETHUSDT &nbsp;<span style="color:var(--down)">SKIPPED</span> &nbsp;<span class="dimt">stop beyond liquidation buffer</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="how-en">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">From setup to live</span>
+      <h2>Three steps. Then it runs.</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal">
+        <div class="n">01</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear infinite"></i></div>
+        <h3>Configure the bot</h3>
+        <p>Pick a strategy, capital, leverage and risk limits. Start from a preset or tune each parameter. Test it in paper mode before committing real funds.</p>
+      </div>
+      <div class="step reveal" style="transition-delay:.08s">
+        <div class="n">02</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear .4s infinite"></i></div>
+        <h3>The engine evaluates</h3>
+        <p>Each interval it scans the market, evaluates signals, applies the filters and — if the risk check allows — opens. It manages stops, take-profits and trailing on its own.</p>
+      </div>
+      <div class="step reveal" style="transition-delay:.16s">
+        <div class="n">03</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear .8s infinite"></i></div>
+        <h3>You stay in control</h3>
+        <p>Follow everything from the dashboard: equity, positions, win rate, decision log. Telegram alerts. Pause, edit or stop whenever you want.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:20px">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Under the hood</span>
+      <h2>Built for people who do their homework.</h2>
+    </div>
+    <div class="feat-grid">
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></div>
+        <h4>Walk-forward</h4>
+        <p>Validate strategies on rolling windows, to avoid parameters overfit to the past.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.04s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="11" height="6" rx="1.5"/></svg></div>
+        <h4>Multi-timeframe filter</h4>
+        <p>Confirm a signal on a higher timeframe before entering. Fewer false breakouts.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.08s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.5 8.5 0 11-3.5-6.9L21 4"/></svg></div>
+        <h4>Paper mode</h4>
+        <p>Run any bot in simulation with the same logic as live. Real capital only when you decide.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.12s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></div>
+        <h4>Telegram alerts</h4>
+        <p>Opens, closes, stops, kill switch — on your phone, in real time.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <h4>Risk-based sizing</h4>
+        <p>Position size comes from the risk you set and the stop distance, not an arbitrary number.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.04s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v4H4z"/><path d="M4 12h10v8H4z"/></svg></div>
+        <h4>Decision log</h4>
+        <p>Every choice tracked: what it saw, what it decided, why.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.08s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div>
+        <h4>Per-bot blacklist</h4>
+        <p>Exclude symbols that gave you trouble, without changing the strategy.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.12s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <h4>Multi-tenant</h4>
+        <p>Multiple users and bots, with isolated capital and API keys.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="access-en">
+  <div class="wrap reveal">
+    <div class="cta-band">
+      <h2>Put a system behind your trades.</h2>
+      <p>Rules you have chosen, checked and validated yourself.</p>
+      <div class="hero-cta">
+        <a href="#" class="btn btn-amber">Request access</a>
+        <a href="#strategies-en" class="btn">Explore the strategies</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot-grid">
+    <div>
+      <div class="logo" style="font-size:17px">Trade<b>wbot</b></div>
+      <p class="disc" style="margin-top:14px">
+        TRADEWBOT is an automation tool. It is not a financial advisor and not a promise of results. Crypto trading carries a high risk of losing your capital, amplified by leverage. The risk controls described here are designed to reduce common mistakes — they cannot prevent losses, and a bot can still lose money. Past performance does not indicate future results. Nothing on this page is financial, investment or legal advice. Only trade with money you can afford to lose. Do your own research.
+      </p>
+    </div>
+    <div class="links">
+      <a href="#strategies-en">Strategies</a>
+      <a href="#risk-en">Risk</a>
+      <a href="#how-en">How it works</a>
+      <a href="#access-en">Access</a>
+    </div>
+  </div>
+</footer>
+
+</div>
+<div class="page" data-lang="it" hidden>
+
+<nav>
+  <div class="nav-in">
+    <div class="logo">Trade<b>wbot</b></div>
+    <div class="nav-links">
+      <a href="#strategie-it">Strategie</a>
+      <a href="#rischio-it">Motore di rischio</a>
+      <a href="#come-it">Come funziona</a>
+      <a href="#accesso-it" class="btn btn-amber nav-cta">Richiedi accesso</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div class="reveal in">
+        <span class="eyebrow">Bybit e Bitget · Spot + Perpetual</span>
+        <h1>Opera per regole,<br>non a <span class="glow">sensazione</span>.</h1>
+        <p class="sub">Bot che eseguono strategie deterministiche, con controlli di rischio applicati <b style="color:var(--txt)">prima di ogni ordine</b>. Il controllo resta tuo: prima si prova in paper, si passa al live quando vuoi tu.</p>
+        <div class="hero-cta">
+          <a href="#accesso-it" class="btn btn-amber">Richiedi accesso</a>
+          <a href="#come-it" class="btn">Scopri come funziona</a>
+        </div>
+        <div class="hero-meta">
+          <div><b>7</b> strategie</div>
+          <div><b>0</b> posizioni a leva prive di stop</div>
+          <div><b>100%</b> controllo operativo</div>
+        </div>
+      </div>
+
+      <div class="reveal in" style="transition-delay:.12s">
+        <div class="console">
+          <div class="console-bar">
+            <div class="dotrow"><i></i><i></i><i></i></div>
+            <span class="t">decision-engine · live</span>
+            <span class="live">scansione</span>
+          </div>
+          <div class="stream" id="stream-it"></div>
+        </div>
+
+        <div class="botcard">
+          <div class="bc-head">
+            <div class="bc-name"><span class="pulse"></span>trend-AUTO</div>
+            <span class="bc-sym">AUTO</span>
+          </div>
+          <div class="bc-sub">
+            <span style="color:var(--amber)">$</span>
+            <span>41 trade</span><span class="sep">·</span>
+            <span class="up">WR 43.5%</span>
+          </div>
+          <div class="bc-equity">
+            <div class="v">1004.07 <span class="bc-sym">USDT</span></div>
+            <div class="pnl up">+0.41%</div>
+          </div>
+          <svg class="spark" viewBox="0 0 320 42" preserveAspectRatio="none">
+            <polyline fill="none" stroke="#3DD68C" stroke-width="1.6"
+              points="0,30 26,28 52,31 78,24 104,26 130,18 156,22 182,14 208,17 234,9 260,13 286,7 320,4"/>
+          </svg>
+          <div class="tags">
+            <span class="tag">trend</span>
+            <span class="tag">linear</span>
+            <span class="tag lev">5x</span>
+            <span class="tag live">LIVE</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ticker">
+    <div class="ticker-track" id="ticker-it"></div>
+  </div>
+</header>
+
+<section class="thesis">
+  <div class="wrap reveal">
+    <span class="eyebrow">Il problema</span>
+    <p class="big" style="margin-top:22px">La maggior parte dei bot lascia la gestione del rischio interamente a te. TRADEWBOT fa passare ogni ordine da un <em>controllo di rischio preventivo</em>: un ordine mal configurato ha piu' probabilita' di essere intercettato prima di arrivare all'exchange.</p>
+  </div>
+</section>
+
+<section id="strategie-it">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Sette modi di leggere il mercato</span>
+      <h2>Una strategia per condizioni diverse.</h2>
+      <p>Ogni bot esegue una logica precisa, con parametri che puoi tarare e validare. Niente scatola nera: il decision log mostra perché è entrato e perché è uscito.</p>
+    </div>
+    <div class="grid-strat">
+      <div class="scard reveal">
+        <div class="k">Trend</div>
+        <h3>Cattura il movimento direzionale</h3>
+        <p>Breakout su canale Donchian con conferma EMA e ADX. Trailing stop a due stadi: largo mentre il movimento si sviluppa, stretto quando la posizione e' ampiamente in profitto.</p>
+        <div class="meta">15m · trailing ATR adattivo</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.05s">
+        <div class="k">Scalper</div>
+        <h3>Ingressi rapidi, hold breve</h3>
+        <p>Incrocio EMA veloce su timeframe brevi, con hold minimo per non scappare al primo rumore. Pensato per mercati nervosi.</p>
+        <div class="meta">1–5m · EMA 5/13</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s">
+        <div class="k">Mean Reversion</div>
+        <h3>Opera sugli eccessi di prezzo</h3>
+        <p>Bande di Bollinger + RSI: entra sugli estremi, punta a uscire sul ritorno verso la media. Filtro ADX per evitare i trend che non rimbalzano.</p>
+        <div class="meta">Bollinger · RSI · divergenze</div>
+      </div>
+      <div class="scard reveal">
+        <div class="k">Grid</div>
+        <h3>Opera nei mercati laterali</h3>
+        <p>Griglia di ordini su un range: compra in basso, vende in alto, ripete. Trasforma l'oscillazione in operativita', senza dover prevedere la direzione.</p>
+        <div class="meta">Range · ordini scalati</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.05s">
+        <div class="k">DCA</div>
+        <h3>Mediazione del prezzo nel tempo</h3>
+        <p>Accumulo a intervalli o sui ribassi, per ridurre il prezzo medio di carico con metodo anziché con emotività.</p>
+        <div class="meta">Accumulo programmato</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s">
+        <div class="k">Momentum Rotation</div>
+        <h3>Tiene la forza relativa</h3>
+        <p>Ordina il tuo universo per momentum e mantiene i nomi più forti finché la loro forza persiste, ruotando quando cambia la leadership. Pochi trade, hold di più giorni.</p>
+        <div class="meta">1h · momentum cross-sectional</div>
+      </div>
+      <div class="scard reveal">
+        <div class="k">Swing</div>
+        <h3>Compra il pullback nel trend</h3>
+        <p>Mestiere da timeframe alto: entra sul ritracciamento dentro un trend consolidato, stop strutturale oltre il punto di swing, target a un multiplo R fisso.</p>
+        <div class="meta">4h · trend + pullback + trigger</div>
+      </div>
+      <div class="scard reveal" style="transition-delay:.1s;border-color:var(--amber-dim)">
+        <div class="k" style="color:var(--txt)">AUTO</div>
+        <h3>Scansione multi-symbol</h3>
+        <p>Non selezioni manualmente l’asset: il sistema analizza gli strumenti più liquidi, ordina i segnali per intensità e opera solo sui migliori. La blacklist esclude ciò che non produce risultati.</p>
+        <div class="meta">Top liquidità · ranking segnali</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="rischio-it" class="risk">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Il differenziatore</span>
+      <h2>Controlli di rischio prima di ogni ordine.</h2>
+      <p>Un controllo posto tra ogni ordine e l’exchange: se una regola configurata è violata, l’ordine non viene inviato. I controlli riducono errori comuni; non eliminano il rischio di perdita.</p>
+    </div>
+    <div class="risk-grid" style="margin-top:46px">
+      <div class="checklist reveal">
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Leva senza stop loss rifiutata</h4><p>Un’apertura a leva priva di stop viene rifiutata dal sistema: è un vincolo applicato, non un semplice avviso.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Buffer di liquidazione</h4><p>Se lo stop è troppo vicino al prezzo di liquidazione, l’apertura viene rifiutata prima dell’esecuzione.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Tetto di margine per posizione</h4><p>Nessuna posizione supera la quota di capitale che definisci, nemmeno accumulando ingressi sullo stesso strumento.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Kill switch su perdita giornaliera</h4><p>Superata la soglia di perdita che imposti, il bot sospende le nuove aperture per la giornata.</p></div>
+        </div>
+        <div class="check">
+          <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div><h4>Una posizione per strumento</h4><p>Niente esposizione duplicata sullo stesso strumento tra bot diversi, così l’esposizione complessiva resta tracciata.</p></div>
+        </div>
+      </div>
+      <div class="risk-panel reveal" style="transition-delay:.1s">
+        <div class="big-num">0</div>
+        <div class="lbl">eccezioni concesse</div>
+        <p style="color:var(--dim);font-size:14.5px;margin-top:18px;line-height:1.6">Ogni apertura attraversa la validazione di rischio prima di raggiungere l’exchange. Ogni intervento viene registrato nel decision log, con la motivazione esplicita.</p>
+        <div class="veto-line">
+          <span class="dimt">14:22:07</span> ETHUSDT &nbsp;<span style="color:var(--down)">VETO</span> &nbsp;<span class="dimt">SL oltre il buffer di liquidazione — apertura rifiutata</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="come-it">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Dal setup al live</span>
+      <h2>Tre passi. Poi il sistema opera.</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal">
+        <div class="n">01</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear infinite"></i></div>
+        <h3>Configura il bot</h3>
+        <p>Definisci strategia, capitale, leva e limiti di rischio. Parti da un preset o personalizza ogni parametro. Validalo in modalità paper prima di impegnare capitale reale.</p>
+      </div>
+      <div class="step reveal" style="transition-delay:.08s">
+        <div class="n">02</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear .4s infinite"></i></div>
+        <h3>Il motore decide</h3>
+        <p>A ogni intervallo analizza il mercato, valuta i segnali, applica i filtri e — se la validazione di rischio lo consente — apre. Gestisce autonomamente stop, take profit e trailing.</p>
+      </div>
+      <div class="step reveal" style="transition-delay:.16s">
+        <div class="n">03</div>
+        <div class="bar"><i style="animation:barslide 2.6s linear .8s infinite"></i></div>
+        <h3>Il controllo resta tuo</h3>
+        <p>Monitori tutto dalla dashboard: equity, posizioni, win rate, decision log. Notifiche su Telegram. Sospendi, modifichi o arresti in qualsiasi momento.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:20px">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Sotto il cofano</span>
+      <h2>Progettato per chi opera con metodo.</h2>
+    </div>
+    <div class="feat-grid">
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></div>
+        <h4>Walk-forward</h4>
+        <p>Valida le strategie su finestre mobili: niente parametri sovra-adattati al passato.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.04s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="11" height="6" rx="1.5"/></svg></div>
+        <h4>Filtro multi-timeframe</h4>
+        <p>Conferma il segnale su un timeframe superiore prima di entrare. Meno falsi breakout.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.08s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.5 8.5 0 11-3.5-6.9L21 4"/></svg></div>
+        <h4>Paper mode</h4>
+        <p>Esegui ogni bot in simulazione con la stessa logica del live. Il capitale reale entra in gioco solo su tua decisione.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.12s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></div>
+        <h4>Avvisi Telegram</h4>
+        <p>Apertura, chiusura, stop, kill switch: tutto sul telefono, in tempo reale.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <h4>Sizing per rischio</h4>
+        <p>La dimensione della posizione deriva dal rischio definito e dalla distanza dello stop, non da un valore arbitrario.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.04s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v4H4z"/><path d="M4 12h10v8H4z"/></svg></div>
+        <h4>Decision log</h4>
+        <p>Ogni scelta tracciata: cosa ha visto, cosa ha deciso, perché. Trasparenza totale.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.08s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div>
+        <h4>Blacklist per bot</h4>
+        <p>Escludi gli strumenti problematici senza modificare la strategia.</p>
+      </div>
+      <div class="feat reveal" style="transition-delay:.12s">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <h4>Multi-tenant</h4>
+        <p>Più utenti, più bot: capitale e chiavi API isolati per ciascuno.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="accesso-it">
+  <div class="wrap reveal">
+    <div class="cta-band">
+      <h2>Basta operare d’istinto.</h2>
+      <p>Affida l’esecuzione a regole che hai definito, verificato e validato.</p>
+      <div class="hero-cta">
+        <a href="#" class="btn btn-amber">Richiedi accesso</a>
+        <a href="#strategie-it" class="btn">Esplora le strategie</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot-grid">
+    <div>
+      <div class="logo" style="font-size:17px">Trade<b>wbot</b></div>
+      <p class="disc" style="margin-top:14px">
+        TRADEWBOT è uno strumento di automazione, non un consulente finanziario. Il trading di criptovalute comporta un rischio elevato di perdita del capitale, amplificato dalla leva. Le performance passate non garantiscono risultati futuri. Nessun contenuto in questa pagina è consulenza finanziaria, di investimento o legale. Opera solo con capitale che puoi permetterti di perdere. DYOR.
+      </p>
+    </div>
+    <div class="links">
+      <a href="#strategie-it">Strategie</a>
+      <a href="#rischio-it">Rischio</a>
+      <a href="#come-it">Come funziona</a>
+      <a href="#accesso-it">Accesso</a>
+    </div>
+  </div>
+</footer>
+
+</div>
+
+<script>
+  const STREAM = { en: [
+    ['08:14:02','BTCUSDT','Donchian breakout','ok','OPEN long'],
+    ['08:14:02','ETHUSDT','RSI 73 · above BB','veto','no edge'],
+    ['08:15:48','SOLUSDT','EMA cross up','ok','OPEN long'],
+    ['08:16:30','XRPUSDT','stop beyond liq. buffer','veto','skipped'],
+    ['08:18:11','HYPEUSDT','trailing tightened','am','+4.1% protected'],
+    ['08:19:55','DOGEUSDT','already open elsewhere','veto','no dup'],
+    ['08:21:07','WLDUSDT','breakout + MACD','ok','OPEN long'],
+    ['08:22:40','SUIUSDT','volume below threshold','veto','filtered'],
+    ['08:24:18','BTCUSDT','trailing stop hit','am','+2.6% realized'],
+    ['08:25:03','NEARUSDT','back to the mean','am','target reached'],
+  ], it: [
+    ['08:14:02','BTCUSDT','breakout Donchian high','ok','OPEN long'],
+    ['08:14:02','ETHUSDT','RSI 73 · sopra BB','veto','NO EDGE'],
+    ['08:15:48','SOLUSDT','EMA cross ↑','ok','OPEN long'],
+    ['08:16:30','XRPUSDT','SL oltre buffer liq.','veto','RIFIUTATO'],
+    ['08:18:11','HYPEUSDT','trailing → stretto','am','+4.1% protetto'],
+    ['08:19:55','DOGEUSDT','esposizione duplicata','veto','DUPLICATO'],
+    ['08:21:07','WLDUSDT','breakout + MACD','ok','OPEN long'],
+    ['08:22:40','SUIUSDT','volume sotto soglia','veto','FILTRO VOL'],
+    ['08:24:18','BTCUSDT','trailing stop hit','am','+2.6% realizzato'],
+    ['08:25:03','NEARUSDT','rientro alla media','am','TP raggiunto'],
+  ] };
+  const TICK = [
+    ['BTC','61,402','+1.8%','up'],['ETH','1,553','-0.9%','down'],['SOL','72.4','+3.1%','up'],
+    ['HYPE','63.8','+5.2%','up'],['XRP','1.03','-0.4%','down'],['DOGE','0.073','+0.6%','up'],
+    ['SUI','0.71','+2.2%','up'],['NEAR','1.79','+1.1%','up'],['ZEC','404','-1.3%','down'],['WLD','0.47','+4.0%','up']
+  ];
+  let curLang='en', streamTimer=null, li=0;
+
+  function visiblePage(){ return document.querySelector('.page:not([hidden])'); }
+
+  function pushLine(){
+    const page=visiblePage(); if(!page) return;
+    const stream=page.querySelector('.stream'); if(!stream) return;
+    const rows=STREAM[curLang]; const row=rows[li%rows.length];
+    const [ts,sym,desc,cls,tag]=row;
+    const el=document.createElement('div'); el.className='ln';
+    const tagCls=cls==='ok'?'ok':cls==='veto'?'veto':'am';
+    const tagTxt=cls==='ok'?('> '+tag):cls==='veto'?('x '+tag):('* '+tag);
+    el.innerHTML='<span class="ts">'+ts+'</span><span class="sym">'+sym+'</span><span class="dim">'+desc+'</span><span class="'+tagCls+'" style="margin-left:auto">'+tagTxt+'</span>';
+    stream.appendChild(el);
+    while(stream.children.length>9) stream.removeChild(stream.firstChild);
+    li++;
+  }
+
+  function buildTicker(){
+    const page=visiblePage(); if(!page) return;
+    const t=page.querySelector('#ticker-'+curLang) || page.querySelector('[id^=ticker]');
+    if(!t) return;
+    const row=TICK.map(function(x){return '<span>'+x[0]+' <b>'+x[1]+'</b> <span class="'+x[3]+'">'+x[2]+'</span></span>';}).join('');
+    t.innerHTML=row+row;
+  }
+
+  function showReveals(){
+    const page=visiblePage(); if(!page) return;
+    page.querySelectorAll('.reveal').forEach(function(e){e.classList.add('in');});
+  }
+
+  function setLang(l){
+    curLang=l;
+    document.querySelectorAll('.page').forEach(function(p){ p.hidden=(p.dataset.lang!==l); });
+    document.documentElement.lang=l;
+    document.querySelectorAll('.lang-switch button').forEach(function(b){ b.classList.toggle('on', b.dataset.setlang===l); });
+    try{ localStorage.setItem('tw_lang', l); }catch(e){}
+    li=0;
+    const page=visiblePage(); if(page){ const s=page.querySelector('.stream'); if(s) s.innerHTML=''; }
+    buildTicker(); showReveals();
+    for(let i=0;i<8;i++) pushLine();
+  }
+
+  document.querySelectorAll('.lang-switch button').forEach(function(b){
+    b.addEventListener('click', function(){ setLang(b.dataset.setlang); });
+  });
+
+  let initLang='en';
+  try{
+    const saved=localStorage.getItem('tw_lang');
+    if(saved==='it'||saved==='en'){ initLang=saved; }
+    else { const nav=(navigator.language||'en').toLowerCase(); initLang = nav.indexOf('it')===0 ? 'it' : 'en'; }
+  }catch(e){}
+  setLang(initLang);
+
+  const reduce=window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+  if(!reduce) streamTimer=setInterval(pushLine,1700);
+</script>
+
+
+<style>
+.tw-modal{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.72);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:20px}
+.tw-modal[hidden]{display:none}
+.tw-modal-card{background:var(--panel2,#1A2130);border:1px solid var(--line,#232B3D);border-radius:16px;padding:28px 26px;max-width:430px;width:100%;position:relative;box-shadow:0 40px 80px -30px rgba(0,0,0,.8)}
+.tw-modal-card h3{font-family:var(--sans,sans-serif);font-size:23px;font-weight:700;margin:0 0 6px}
+.tw-m-sub{color:var(--dim,#7C8AA5);font-size:14px;margin:0 0 18px;line-height:1.5}
+.tw-modal-card input,.tw-modal-card textarea{width:100%;box-sizing:border-box;background:var(--panel,#121722);border:1px solid var(--line,#232B3D);border-radius:9px;color:var(--txt,#D7DEEC);padding:12px 13px;font-size:15px;font-family:inherit;margin-bottom:11px}
+.tw-modal-card input:focus,.tw-modal-card textarea:focus{outline:none;border-color:var(--amber,#E8A33D)}
+.tw-modal-card .btn-amber{width:100%;cursor:pointer;border:0;padding:12px;border-radius:9px;font-weight:600;font-size:15px;background:var(--amber,#E8A33D);color:#1a1206}
+.tw-modal-card .btn-amber:disabled{opacity:.6;cursor:default}
+.tw-modal-x{position:absolute;top:12px;right:16px;background:none;border:0;color:var(--dim,#7C8AA5);font-size:26px;cursor:pointer;line-height:1}
+.tw-m-status{font-size:13px;margin-top:11px;min-height:18px;line-height:1.4}
+.tw-m-status.ok{color:var(--up,#3DD68C)} .tw-m-status.err{color:var(--down,#F0556B)} .tw-m-status.pending{color:var(--amber,#E8A33D)}
+</style>
+<div id="accessModal" class="tw-modal" hidden>
+  <div class="tw-modal-card">
+    <button class="tw-modal-x" aria-label="Close" onclick="twbCloseModal()">&times;</button>
+    <h3 id="tw-m-title">Request access</h3>
+    <p id="tw-m-sub" class="tw-m-sub"></p>
+    <input id="tw-m-email" type="email" autocomplete="email"/>
+    <textarea id="tw-m-note" rows="2"></textarea>
+    <input id="tw-m-company" name="company" type="text" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true"/>
+    <button id="tw-m-send" class="btn-amber" onclick="twbSubmitAccess()">Send</button>
+    <div id="tw-m-status" class="tw-m-status"></div>
+  </div>
+</div>
+<script>
+  // same-origin: nginx della landing inoltra questa rotta a 127.0.0.1 (app locale).
+  // Se invece usi l'endpoint pubblico cross-origin, metti qui l'URL completo dell'app.
+  const TWB_ACCESS_URL = "/api/access/request";
+  const TWB_I18N = {
+    en:{title:"Request access",sub:"Leave your email. If approved, we will send you a one-time invite code.",email:"you@email.com",note:"Anything to add? (optional)",send:"Send request",sending:"Sending\u2026",ok:"Request received \u2014 it is now pending approval. If approved, you will receive an email with your invite code.",err:"Something went wrong. Please try again later.",bademail:"Please enter a valid email."},
+    it:{title:"Richiedi accesso",sub:"Lascia la tua email. Se approvata, ti invieremo un codice d\u2019invito monouso.",email:"tua@email.com",note:"Qualcosa da aggiungere? (facoltativo)",send:"Invia richiesta",sending:"Invio\u2026",ok:"Richiesta ricevuta \u2014 \u00e8 in attesa di approvazione. Se approvata, riceverai un\u2019email con il codice.",err:"Qualcosa \u00e8 andato storto. Riprova pi\u00f9 tardi.",bademail:"Inserisci un\u2019email valida."}
+  };
+  function twbLang(){ return (document.documentElement.lang==='it')?'it':'en'; }
+  function twbOpenModal(){ const t=TWB_I18N[twbLang()];
+    document.getElementById('tw-m-title').textContent=t.title;
+    document.getElementById('tw-m-sub').textContent=t.sub;
+    document.getElementById('tw-m-email').placeholder=t.email;
+    document.getElementById('tw-m-note').placeholder=t.note;
+    var b=document.getElementById('tw-m-send'); b.textContent=t.send; b.disabled=false;
+    var st=document.getElementById('tw-m-status'); st.textContent=''; st.className='tw-m-status';
+    document.getElementById('accessModal').hidden=false;
+    setTimeout(function(){document.getElementById('tw-m-email').focus();},50);
+  }
+  function twbCloseModal(){ document.getElementById('accessModal').hidden=true; }
+  async function twbSubmitAccess(){
+    var t=TWB_I18N[twbLang()];
+    var email=(document.getElementById('tw-m-email').value||'').trim();
+    var note=(document.getElementById('tw-m-note').value||'').trim();
+    var st=document.getElementById('tw-m-status'), b=document.getElementById('tw-m-send');
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ st.className='tw-m-status err'; st.textContent=t.bademail; return; }
+    b.disabled=true; b.textContent=t.sending; st.className='tw-m-status'; st.textContent='';
+    try{
+      var r=await fetch(TWB_ACCESS_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email,note:note,lang:twbLang(),company:(document.getElementById('tw-m-company')||{}).value||''})});
+      if(!r.ok) throw new Error('http '+r.status);
+      st.className='tw-m-status pending'; st.textContent=t.ok; b.textContent=t.send;
+      document.getElementById('tw-m-email').value=''; document.getElementById('tw-m-note').value='';
+    }catch(e){ st.className='tw-m-status err'; st.textContent=t.err; b.disabled=false; b.textContent=t.send; }
+  }
+  document.addEventListener('click',function(e){
+    var a=e.target.closest('a'); if(!a) return;
+    var txt=(a.textContent||'').trim().toLowerCase();
+    var href=a.getAttribute('href')||'';
+    if(href.indexOf('#access')===0 || txt==='request access' || txt==='richiedi accesso'){ e.preventDefault(); twbOpenModal(); }
+  });
+  document.addEventListener('DOMContentLoaded',function(){
+    var m=document.getElementById('accessModal');
+    if(m) m.addEventListener('click',function(e){ if(e.target.id==='accessModal') twbCloseModal(); });
+    document.addEventListener('keydown',function(e){ if(e.key==='Escape') twbCloseModal(); });
+  });
+</script>
+
+</body>
+</html>
