@@ -34,43 +34,43 @@ OPT_GRID = {
     # un filtro nuovo includiamo il valore "off" (0), così la WF confronta da sola
     # con-vs-senza e sceglie il migliore per finestra.
     "scalper": {
-        "atr_tp": [1.0, 1.5, 2.0],
-        "atr_sl": [0.8, 1.0, 1.5],
+        "atr_tp": [2.0, 3.0, 4.0],
+        "atr_sl": [1.5, 2.0, 2.5],
         "adx_min": [15, 20, 25],
         "exit_min_hold_bars": [0, 3, 5],   # 0 = off: A/B dell'hold minimo
         "min_tp_fee_mult": [1.5, 2.0, 3.0],
-    },  # 243 combinazioni/finestra
+    },
     "trend": {
         "donchian": [15, 20, 30],
         "atr_trail": [2.0, 2.5, 3.0],
         "adx_min": [20, 25, 30],
         "require_squeeze": [0, 1],          # 0 = off: A/B dello squeeze breakout
         "min_vol_ratio": [1.0, 1.2, 1.4],
-    },  # 162 combinazioni/finestra
+    },
     "meanrev": {
         "rsi_low": [22, 25, 28],
         "rsi_high": [72, 75, 78],
         "atr_sl": [1.0, 1.5, 2.0],
         "min_tp_fee_mult": [1.5, 2.0, 3.0],
         "adx_max": [20, 25, 30],            # gate di regime: range vs trend
-    },  # 243 combinazioni/finestra
+    },
     "dca": {
         "drop_pct": [1.5, 2.0, 3.0],
-        "tp_pct": [1.0, 1.5, 2.0],
-        "sl_pct": [8.0, 12.0, 18.0],
-    },  # 27 combinazioni/finestra
+        "tp_pct": [3.0, 5.0, 7.0],
+        "sl_pct": [8.0, 10.0, 11.5],
+    },
     "rotation": {
         "lookback_days": [4, 7, 8],
         "entry_mom_pct": [6.0, 10.0, 15.0],
-        "exit_mom_pct": [1.0, 3.0, 5.0],
-        "sl_pct": [12.0, 15.0],
-    },  # 54 combinazioni/finestra (le incoerenti entry<=exit le scarta il validatore a valle)
+        "exit_mom_pct": [0.0, 3.0],
+        "sl_pct": [5.0, 7.0, 10.0],
+    },
     "swing": {
         "trend_ema": [40, 50, 80],
         "pull_lookback": [4, 5, 6],
-        "rr_target": [2.0, 2.5, 3.0],
-        "max_sl_atr": [2.5, 3.0],
-    },  # 54 combinazioni/finestra (pull_ema resta 20 < min(trend_ema): sempre coerente)
+        "rr_target": [1.5, 2.0, 2.5],
+        "max_sl_atr": [1.5, 2.0, 2.5],
+    },
 }
 
 
@@ -89,7 +89,9 @@ def run_walkforward_full(strategy_name: str, base_params: dict, symbol: str, day
                          market: str = "linear", leverage: float = 1.0,
                          capital: float = 1000.0, n_windows: int = 5,
                          progress=None, min_margin_pct: float = 0.0,
-                         exchange: str = "bybit", network: str = "") -> dict:
+                         exchange: str = "bybit", network: str = "",
+                         max_position_pct: float | None = None, n_slot: int = 1,
+                         tentativi: int = 1) -> dict:
     """Walk-forward con ri-ottimizzazione. `progress(pct, msg)` opzionale per la UI.
     Ritorna verdetto + per ogni finestra: combinazioni provate (train), la vincente, il
     risultato sul test (out-of-sample)."""
@@ -127,21 +129,33 @@ def run_walkforward_full(strategy_name: str, base_params: dict, symbol: str, day
     # rumore nella grid search. Usa lo stesso validatore dell'API (unica fonte di verità).
     from blueprints.bots import _validate_param_combo as _vpc
     combos = [c for c in combos if _vpc(strategy_name, {**(base_params or {}), **c}) is None] or [{}]
+    # la configurazione di partenza e' sempre fra quelle provate; fuori quelle che il motore
+    # rifiuterebbe per lo stop oltre il buffer di liquidazione
+    from engine.risk import sl_pct_max
+    _att = {**cls.default_params, **(base_params or {})}
+    _base = {k: _att[k] for k in grid if k in _att}
+    if _base and _base not in combos:
+        combos.insert(0, _base)
+    _tetto = sl_pct_max(leverage) if market == "linear" else 0
+    if _tetto:
+        combos = [c for c in combos
+                  if float({**_att, **c}.get("sl_pct") or 0) <= _tetto * 0.98] or combos[:1]
     log.info("WF avvio %s %s: %dgg, %d combo/finestra, %d finestre",
              strategy_name, symbol, days, len(combos), n_windows)
 
-    def bt(params_override, sl):
+    def bt(params_override, sl, prima=None):
         p = dict(base_params or {})
         p.update(params_override)
         return run_backtest(strategy_name, p, symbol, market=market, leverage=leverage,
                             capital=capital, klines=sl, include_funding=False,
                             min_margin_pct=min_margin_pct, exchange=exchange,
-                            network=network)
+                            network=network, storico_prima=prima,
+                            max_position_pct=max_position_pct, n_slot=n_slot)
 
     windows = []
     oos_equity = []
     eq_base = capital
-    rets = []
+    rets, pnl_trade = [], []
     total_steps = n_windows * len(combos)
     step = 0
     skipped_errors = 0
@@ -171,7 +185,7 @@ def run_walkforward_full(strategy_name: str, base_params: dict, symbol: str, day
                 progress(10 + 80 * step / total_steps,
                          f"finestra {i+1}/{n_windows}, combinazione {len(tried)+1}/{len(combos)}")
             try:
-                r = bt(combo, train)
+                r = bt(combo, train, full[:tr_start])
             except Exception:
                 skipped_errors += 1
                 continue
@@ -198,11 +212,12 @@ def run_walkforward_full(strategy_name: str, base_params: dict, symbol: str, day
 
         # --- applico i parametri vincenti al TEST (out-of-sample) ---
         try:
-            rt = bt(best["params"], test)
+            rt = bt(best["params"], test, full[:te_start])
         except Exception:
             continue
         ret = rt["return_pct"]
         rets.append(ret)
+        pnl_trade += [t["pnl"] for t in rt["trades"]]
         for pt in rt.get("equity_curve", []):
             ev = pt["equity"] if isinstance(pt, dict) else pt
             oos_equity.append(round(eq_base * (ev / capital), 2))
@@ -250,29 +265,16 @@ def run_walkforward_full(strategy_name: str, base_params: dict, symbol: str, day
 
     # verdetto: stessa logica della leggera, ma qui il test è SU PARAMETRI OTTIMIZZATI ALTROVE.
     # Un esito robusto qui è un segnale forte (ha retto l'ottimizzazione onesta).
-    if total_trades < n:
-        verdict, vlabel = "scarso", "Campione insufficiente"
-    elif ritorno_totale <= 0:
-        verdict, vlabel = "non_regge", "Non robusto fuori campione"
-    elif positivi >= (n + 1) // 2 + (1 if n > 3 else 0) and media > std * 0.3:
-        verdict, vlabel = "regge", "Robusto fuori campione"
-    else:
-        verdict, vlabel = "fragile", "Instabile fuori campione"
+    from engine.walkforward import verdetto_oos
+    verdict, vlabel = verdetto_oos(rets, pnl_trade, ritorno_totale, tentativi)
 
-    # i "parametri consigliati" = quelli più ricorrenti tra le finestre vincenti
-    from collections import Counter
-    param_votes = {}
+    # Parametri consigliati: solo una combinazione provata INTERA. La piu' ricorrente fra le
+    # finestre; a parita', quella col risultato medio migliore fuori campione.
+    esiti = {}
     for w in windows:
-        for k, v in w["best_params"].items():
-            param_votes.setdefault(k, Counter())[v] += 1
-    suggested = {k: c.most_common(1)[0][0] for k, c in param_votes.items()}
-    suggested_note = "voto per-parametro tra le finestre vincenti (rivalidata: coerente)"
-    _err = _vpc(strategy_name, {**(base_params or {}), **suggested})
-    if _err:
-        best_w = max(windows, key=lambda w: w["test_return_pct"])
-        suggested = dict(best_w["best_params"])
-        suggested_note = ("il voto per-parametro componeva una combo incoerente; "
-                          "uso i parametri della finestra migliore out-of-sample")
+        esiti.setdefault(tuple(sorted(w["best_params"].items())), []).append(w["test_return_pct"])
+    suggested = dict(max(esiti.items(), key=lambda e: (len(e[1]), sum(e[1]) / len(e[1])))[0])
+    suggested_note = "combinazione provata per intero, la piu' ricorrente fra le finestre"
 
     log.info("WF esito %s %s: %s — %d/%d finestre positive, ritorno %.2f%%",
              strategy_name, symbol, vlabel, positivi, len(windows), ritorno_totale)

@@ -2,7 +2,8 @@
 
 Regole:
 - kill switch utente attivo -> blocco totale
-- perdita giornaliera oltre soglia -> kill switch automatico (chiude tutto, ferma i bot)
+- perdita giornaliera oltre soglia -> kill switch automatico: niente nuove aperture, le
+  posizioni aperte restano gestite dal bot fino alla chiusura
 - leva oltre il cap utente -> blocco
 - size oltre max_position_pct del capitale bot -> blocco
 - numero posizioni aperte oltre il cap -> blocco
@@ -231,11 +232,27 @@ def daily_realized(user_id: int, realm: str | None = None) -> float:
     return row["realized"] if row else 0.0
 
 
-def total_capital(user_id: int, realm: str | None = None) -> float:
+def perdita_aperta(user_id: int, realm: str) -> float:
+    """    Letture piu' vecchie di dieci minuti non contano:"""
+    row = q(f"""SELECT COALESCE(SUM(p.real_upnl),0) AS u FROM positions p
+                JOIN bots b ON b.id=p.bot_id LEFT JOIN api_keys k ON k.id=b.api_key_id
+                WHERE b.user_id=? AND p.qty>0 AND COALESCE(p.real_ts,0)>=?
+                  AND {_REALM_SQL} = ?""", (user_id, now() - 600, realm), one=True)
+    return float(row["u"] or 0) if row else 0.0
+
+
+def total_capital(user_id: int, realm: str | None = None, solo_attivi: bool = False) -> float:
+    """    `solo_attivi`: esclude i bot fermi che oggi non hanno operato e non hanno posizioni.
+    Il loro capitale non e' a rischio e alzerebbe la soglia del kill switch."""
     if realm:
         row = q(f"""SELECT COALESCE(SUM(b.capital),0) AS c FROM bots b
                     LEFT JOIN api_keys k ON k.id=b.api_key_id
-                    WHERE b.user_id=? AND {_REALM_SQL} = ?""", (user_id, realm), one=True)
+                    WHERE b.user_id=? AND {_REALM_SQL} = ?""" + (f"""
+                      AND (b.status='running'
+                           OR EXISTS(SELECT 1 FROM positions p WHERE p.bot_id=b.id AND p.qty>0)
+                           OR EXISTS(SELECT 1 FROM trades t WHERE t.bot_id=b.id
+                                     AND t.ts>={now() // 86400 * 86400}))""" if solo_attivi else ""),
+                (user_id, realm), one=True)
     else:
         row = q("SELECT COALESCE(SUM(capital),0) AS c FROM bots WHERE user_id=?",
                 (user_id,), one=True)
@@ -255,8 +272,9 @@ def trigger_kill_switch(user_id: int, reason: str):
     logging.getLogger("risk").warning("KILL_SWITCH user#%s — %s", user_id, reason)
     from engine.notify import notify_async, tr
     notify_async(user_id, f"🛑 <b>KILL SWITCH TRIGGERED</b>\n{tr(reason)}\n"
-                          "All bots have been stopped. Manual re-enable only "
-                          "from Risk limits.", "kill")
+                          "All bots have been stopped: no new entries. Open positions stay "
+                          "managed until they close. Manual re-enable only from Risk limits.",
+                 "kill")
 
 
 def check_daily_loss(user_id: int, realm: str | None = None) -> bool:
@@ -264,12 +282,18 @@ def check_daily_loss(user_id: int, realm: str | None = None) -> bool:
     lim = get_limits(user_id)
     if lim["kill_switch"]:
         return True
-    realms = [realm] if realm else ["mainnet", "demo", "paper"]
+    if realm:
+        realms = [realm]
+    else:
+        # tutte le reti con chiavi dell'utente (mainnet_eea, mainnet_us...), non un elenco fisso
+        realms = {"mainnet", "demo", "paper"} | {
+            r["network"] for r in q("SELECT DISTINCT network FROM api_keys WHERE user_id=? "
+                                    "AND COALESCE(network,'')<>''", (user_id,))}
     for rl in realms:
-        loss = daily_realized(user_id, rl)
+        loss = daily_realized(user_id, rl) + min(0.0, perdita_aperta(user_id, rl))
         if loss >= 0:
             continue
-        cap = total_capital(user_id, rl)
+        cap = total_capital(user_id, rl, solo_attivi=True)
         if abs(loss) / cap * 100 >= lim["max_daily_loss_pct"]:
             trigger_kill_switch(user_id, f"Perdita giornaliera {abs(loss):.2f} USDT "
                                          f">= {lim['max_daily_loss_pct']}% del capitale "
@@ -340,6 +364,37 @@ def bot_realm(bot: dict) -> str:
     return (r["network"] or ("testnet" if r["testnet"] else "mainnet"))
 
 
+# Posizioni nello stesso verso su monete diverse sono quasi una posizione sola: quando BTC
+# strappa vanno a stop insieme. Zero disattiva il singolo limite.
+MAX_STESSO_VERSO = int(os.getenv("MAX_STESSO_VERSO", "4") or 0)
+MAX_STESSO_VERSO_NUOVE = int(os.getenv("MAX_STESSO_VERSO_NUOVE", "2") or 0)
+STESSO_VERSO_FINESTRA_S = int(os.getenv("STESSO_VERSO_FINESTRA_S", "1800") or 1800)
+
+
+def _controlla_stessa_direzione(user_id: int, bot: dict, realm: str, action: str):
+    """Veto se il conto ha gia' troppe posizioni, o troppe aperture recenti, nello stesso verso."""
+    if bot.get("api_key_id") is None:
+        return
+    lato = "long" if action == "open_long" else "short"
+    base = f"""SELECT COUNT(*) AS c FROM positions p JOIN bots b ON b.id=p.bot_id
+               LEFT JOIN api_keys k ON k.id=b.api_key_id
+               WHERE b.user_id=? AND p.qty>0 AND p.side=? AND {_REALM_SQL}=? AND b.api_key_id=?"""
+    arg = (user_id, lato, realm, bot["api_key_id"])
+    n = q(base, arg, one=True)["c"]
+    if MAX_STESSO_VERSO and n >= MAX_STESSO_VERSO:
+        raise RiskVeto(f"gia' {n} posizioni {lato} aperte sul conto (massimo "
+                       f"{MAX_STESSO_VERSO} nello stesso verso)", scope="symbol")
+    lato_ord = "buy" if lato == "long" else "sell"
+    m = q("""SELECT COUNT(*) AS c FROM trades t JOIN bots b ON b.id=t.bot_id
+             WHERE b.user_id=? AND b.api_key_id=? AND t.side=? AND t.ts>=?
+               AND t.realized_pnl IS NULL AND COALESCE(t.reason,'') NOT LIKE 'chiusa sull%'""",
+          (user_id, bot["api_key_id"], lato_ord, now() - STESSO_VERSO_FINESTRA_S), one=True)["c"]
+    if MAX_STESSO_VERSO_NUOVE and m >= MAX_STESSO_VERSO_NUOVE:
+        raise RiskVeto(f"{m} aperture {lato} negli ultimi {STESSO_VERSO_FINESTRA_S // 60} minuti "
+                       f"(massimo {MAX_STESSO_VERSO_NUOVE}): si evita di concentrare il rischio",
+                       scope="symbol")
+
+
 def validate_open(user_id: int, bot: dict, qty: float, price: float,
                   stop_loss: float | None, symbol: str | None = None,
                   exclude_bot: int | None = None, action: str | None = None):
@@ -379,6 +434,8 @@ def validate_open(user_id: int, bot: dict, qty: float, price: float,
                            WHERE b.user_id=? AND p.qty > 0 AND {_REALM_SQL} = ?
                              AND b.api_key_id = ?""",
                        (user_id, realm, _akid), one=True)["c"]
+    if action in ("open_long", "open_short"):
+        _controlla_stessa_direzione(user_id, bot, realm, action)
     if open_count >= lim["max_open_positions"]:
         raise RiskVeto(f"Posizioni aperte ({open_count}) al cap "
                        f"({lim['max_open_positions']}) su questo conto ({realm})")

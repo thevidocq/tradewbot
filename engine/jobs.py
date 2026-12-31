@@ -219,6 +219,12 @@ def cancel_job(user_id: int, job_id: int) -> bool:
 
 # --- handler dei job: traducono i params in chiamate al motore esistente ---
 
+def _dimensioni(params: dict) -> dict:
+    """Tetto per posizione dell'utente e slot: servono a dimensionare come il motore."""
+    return {"max_position_pct": float(params.get("max_position_pct") or 0) or None,
+            "n_slot": max(1, min(int(params.get("max_positions") or 1), 5))}
+
+
 def _h_backtest(job_id, params, progress):
     from engine.backtest import run_backtest
     if not params.get("strategy"):
@@ -233,7 +239,7 @@ def _h_backtest(job_id, params, progress):
         capital=max(10.0, float(params.get("capital", 1000))),
         min_margin_pct=float(params.get("min_margin_pct", 0) or 0),
         exchange=(params.get("exchange") or "bybit"),
-        network=(params.get("network") or ""))
+        network=(params.get("network") or ""), **_dimensioni(params))
     progress(100, "fatto")
     return res
 
@@ -253,7 +259,7 @@ def _h_walkforward(job_id, params, progress):
         min_margin_pct=float(params.get("min_margin_pct", 0) or 0),
         n_windows=max(2, min(int(params.get("n_windows", 6)), 12)),
         exchange=(params.get("exchange") or "bybit"),
-        network=(params.get("network") or ""))
+        network=(params.get("network") or ""), **_dimensioni(params))
     progress(100, "fatto")
     return res
 
@@ -295,7 +301,8 @@ def _h_walkforward_full(job_id, params, progress):
                     min_margin_pct=float(params.get("min_margin_pct", 0) or 0),
                     n_windows=max(2, min(int(params.get("n_windows", 5)), 8)),
                     progress=sub_progress, exchange=(params.get("exchange") or "bybit"),
-        network=(params.get("network") or ""))
+                    network=(params.get("network") or ""), tentativi=len(syms),
+                    **_dimensioni(params))
                 avg_tr = (sum(w["test_trades"] for w in r["windows"]) / len(r["windows"])
                           if r["windows"] else 0)
                 results.append({
@@ -345,7 +352,7 @@ def _h_walkforward_full(job_id, params, progress):
         min_margin_pct=float(params.get("min_margin_pct", 0) or 0),
         n_windows=max(2, min(int(params.get("n_windows", 5)), 8)),
         progress=progress, exchange=(params.get("exchange") or "bybit"),
-        network=(params.get("network") or ""))
+        network=(params.get("network") or ""), **_dimensioni(params))
     progress(100, "fatto")
     return res
 

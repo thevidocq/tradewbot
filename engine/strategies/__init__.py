@@ -157,10 +157,47 @@ class TrendFollowing(Strategy):
                       "require_squeeze": 0, "squeeze_lookback": 6,
                       "confirm_on_close": 1,
                       "min_breakout_atr": 0.5, "max_breakout_atr": 1.5,
+                      # Tenuta lunga, spenta di fabbrica: stop fisso in % al posto del
+                      # trailing in ATR, durata massima e solo acquisti.
+                      "sl_pct": 0, "max_hold_hours": 0, "long_only": 0,
                       "trend_ema": 0, "rsi_block_extreme": 0, "ob_imbalance_block": 0,
                       "min_liquidity_musdt": 20,
                       "min_pos_limit_musdt": 0,
                       "conviction_sizing": 1, "conviction_mult": 1.5}
+
+    def _tenuta_lunga(self, klines, position, px: float, sig: dict):
+        """Gestione con stop fisso in percentuale: niente trailing.
+
+        Il trailing in ATR segue da vicino il prezzo e chiude i trend sul primo
+        ritracciamento. Qui lo stop resta dov'e' e la posizione si chiude per stop o per
+        durata massima. La protezione del profitto, se accesa, la applica il motore."""
+        lato, entry = position["side"], position.get("entry_price") or px
+        verso = 1 if lato == "long" else -1
+        sl = position.get("stop_loss") or entry * (1 - verso * float(self.p["sl_pct"]) / 100)
+        if (px - sl) * verso <= 0:
+            return Signal("close", f"SL {fmt_px(sl)} colpito (prezzo {fmt_px(px)})", signals=sig)
+        ore, aperta = self._ore_max(), position.get("opened_at") or 0
+        if ore > 0 and aperta:
+            durata = (self._adesso(klines) - aperta) / 3600.0
+            sig["ore_aperta"] = round(durata, 1)
+            if durata >= ore:
+                return Signal("close", f"durata massima raggiunta ({ore:g} ore)", signals=sig)
+        return Signal("hold", "trend attivo, stop fisso", stop_loss=sl, signals=sig)
+
+    def _ore_max(self) -> float:
+        return float(self.p.get("max_hold_hours", 0) or 0)
+
+    def _adesso(self, klines) -> float:
+        """Adesso in secondi; nel backtest e' la chiusura dell'ultima candela."""
+        if not self.p.get("_closed_candles"):
+            return time.time()
+        minuti = int(self.interval) if str(self.interval).isdigit() else 15
+        return float(klines[-1][0]) / 1000.0 + minuti * 60
+
+    def _stop_iniziale(self, px: float, a: float, lato: str) -> float:
+        pct = float(self.p.get("sl_pct", 0) or 0)
+        distanza = px * pct / 100 if pct > 0 else a * self.p["atr_trail"]
+        return px - distanza if lato == "long" else px + distanza
 
     def _fuori_fascia(self, px: float, livello: float, a: float, lato: str,
                       sig: dict) -> str | None:
@@ -193,6 +230,11 @@ class TrendFollowing(Strategy):
         sig = {"price": px, "donchian_hi": round(hi, 4), "donchian_lo": round(lo, 4),
                "ema50": round(ef, 4), "atr": round(a, 4)}
 
+        if position and float(self.p.get("sl_pct", 0) or 0) > 0:
+            return self._tenuta_lunga(klines, position, px, sig)
+        if position and self._ore_max() > 0 and position.get("opened_at") and \
+                self._adesso(klines) - position["opened_at"] >= self._ore_max() * 3600:
+            return Signal("close", f"durata massima raggiunta ({self._ore_max():g} ore)", signals=sig)
         if position:
             # trailing stop con SOGLIA DI ATTIVAZIONE: il trailing si stringe solo DOPO
             # che il trade è in profitto di `trail_activate_atr` ATR. Fino ad allora resta
@@ -287,8 +329,10 @@ class TrendFollowing(Strategy):
                 return Signal("hold", f"breakout long bloccato: {veto}", signals=sig)
             sc, _sd = signal_score(ks, "long", sig); sig.update(_sd)
             return Signal("open_long", f"breakout Donchian high {fmt_px(hi)}",
-                          stop_loss=px - a * self.p["atr_trail"], signals=sig,
+                          stop_loss=self._stop_iniziale(px, a, "long"), signals=sig,
                           strength=(px_sig - hi) / a, score=sc)
+        if px_sig < lo and px_sig < ef and int(self.p.get("long_only", 0) or 0):
+            return Signal("hold", "rottura al ribasso ignorata: solo acquisti", signals=sig)
         if px_sig < lo and px_sig < ef:
             _fuori = self._fuori_fascia(px, lo, a, "short", sig)
             if _fuori:
@@ -298,7 +342,7 @@ class TrendFollowing(Strategy):
                 return Signal("hold", f"breakdown short bloccato: {veto}", signals=sig)
             sc, _sd = signal_score(ks, "short", sig); sig.update(_sd)
             return Signal("open_short", f"breakdown Donchian low {fmt_px(lo)}",
-                          stop_loss=px + a * self.p["atr_trail"], signals=sig,
+                          stop_loss=self._stop_iniziale(px, a, "short"), signals=sig,
                           strength=(lo - px_sig) / a, score=sc)
         return Signal("hold", "nessun breakout", signals=sig)
 

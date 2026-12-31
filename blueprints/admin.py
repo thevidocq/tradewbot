@@ -185,7 +185,7 @@ def delete_user(user_id):
     # cancellazione a cascata di tutti i dati dell'utente
     bot_ids = [r["id"] for r in q("SELECT id FROM bots WHERE user_id=?", (user_id,))]
     for bid in bot_ids:
-        for tbl in ("trades", "positions", "decisions", "equity_snapshots"):
+        for tbl in ("trades", "positions", "decisions", "equity_snapshots", "ordini_apertura"):
             try:
                 q(f"DELETE FROM {tbl} WHERE bot_id=?", (bid,), commit=True)
             except Exception:

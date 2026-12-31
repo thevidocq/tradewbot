@@ -257,6 +257,23 @@ PER_STRATEGIA = {
         "trail_tighten_atr è 0.",
         "Trailing-stop distance, in multiples of ATR, once trail_tighten_atr is exceeded. Must be "
         "lower than atr_trail. No effect when trail_tighten_atr is 0."),
+    ("trend", "sl_pct"): (
+        "Stop fisso, in percentuale dal prezzo d'ingresso, al posto del trailing in ATR: resta "
+        "fermo per tutta la durata della posizione. Quando è attivo, i parametri del trailing "
+        "non hanno effetto. 0 mantiene il trailing in ATR.",
+        "Fixed stop, as a percentage of the entry price, replacing the ATR trailing stop: it "
+        "stays put for the whole life of the position. When active, the trailing parameters have "
+        "no effect. 0 keeps the ATR trailing stop."),
+    ("trend", "max_hold_hours"): (
+        "Durata massima della posizione, in ore: raggiunta, la posizione viene chiusa al prezzo "
+        "di mercato. 168 corrisponde a 7 giorni. 0 disattiva il limite.",
+        "Maximum position duration, in hours: once reached, the position is closed at market "
+        "price. 168 equals 7 days. 0 disables the limit."),
+    ("trend", "long_only"): (
+        "Apre solo posizioni long e ignora le rotture al ribasso. 1 attivo, 0 opera in entrambe "
+        "le direzioni.",
+        "Opens long positions only and ignores downside breakouts. 1 active, 0 trades both "
+        "directions."),
     ("trend", "min_breakout_atr"): (
         "Distanza minima, in multipli dell'ATR, tra il prezzo d'ingresso e il livello rotto. Le "
         "rotture troppo deboli rientrano spesso nel canale: questo valore le esclude. 0 disattiva "

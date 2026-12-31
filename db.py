@@ -161,6 +161,22 @@ CREATE TABLE IF NOT EXISTS closed_hist_used (
     used_at INTEGER NOT NULL
 );
 
+-- Ordini d'apertura inviati e non ancora scritti come trade e posizione. La riga nasce prima
+-- dell'invio e sparisce a scrittura avvenuta: se resta, l'esito va chiesto all'exchange.
+CREATE TABLE IF NOT EXISTS ordini_apertura (
+    client_id TEXT PRIMARY KEY,
+    bot_id INTEGER NOT NULL REFERENCES bots(id),
+    symbol TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    ref_price REAL,
+    stop_loss REAL,
+    take_profit REAL,
+    reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ordini_apertura ON ordini_apertura(bot_id, symbol);
+
 CREATE TABLE IF NOT EXISTS sl_cooldown (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -609,6 +625,18 @@ def _migrate_daily_pnl_realm(conn):
     conn.commit()
 
 
+def _aggiungi_pnl_base(conn):
+    """Colonna `pnl_base`: PnL gia' realizzato quando il capitale del bot e' stato deciso.
+
+    La size si riduce con le perdite successive a quel momento. Ai bot esistenti si da' il
+    PnL di oggi: si parte dal capitale che l'utente vede, non dalle perdite gia' assorbite."""
+    if any(r[1] == "pnl_base" for r in conn.execute("PRAGMA table_info(bots)")):
+        return
+    conn.execute("ALTER TABLE bots ADD COLUMN pnl_base REAL")
+    conn.execute("UPDATE bots SET pnl_base=(SELECT COALESCE(SUM(COALESCE(t.realized_pnl,0)),0) "
+                 "FROM trades t WHERE t.bot_id=bots.id)")
+
+
 def init_db():
     conn = get_db()
     conn.executescript(SCHEMA)
@@ -642,14 +670,27 @@ def init_db():
         _correggi_fee_uscita(conn)
     except sqlite3.OperationalError:
         pass
+    _aggiungi_pnl_base(conn)
+    for ind in ("idx_equity_utente ON equity_snapshots(user_id, ts)",
+                "idx_trades_gruppo ON trades(trade_group_id)",
+                "idx_trades_utente ON trades(user_id, ts)"):
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {ind}")
     conn.commit()
 
 
 def q(sql, args=(), one=False, commit=False):
     conn = get_db()
-    cur = conn.execute(sql, args)
+    try:
+        cur = conn.execute(sql, args)
+        if commit:
+            conn.commit()
+    except Exception:
+        # Una scrittura fallita lascia la transazione aperta e tiene il blocco sul database:
+        # senza rollback nessun altro bot potrebbe piu' scrivere.
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     if commit:
-        conn.commit()
         _local.last_rowcount = cur.rowcount
         return cur.lastrowid
     rows = cur.fetchall()

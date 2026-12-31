@@ -51,6 +51,13 @@ STRATEGY_PRESETS = {
                  "a livello di regime.",
          "params": {"require_squeeze": 1, "squeeze_lookback": 6, "adx_min": 25,
                     "min_vol_ratio": 1.3, "htf_filter": 1}},
+        {"id": "tenuta", "label": "Long a tenuta lunga", "risk_axis": None,
+         "desc": "Solo acquisti, stop fisso al 5% e posizione tenuta fino a 7 giorni, senza "
+                 "trailing. Lascia correre i trend che il trailing chiude presto, in cambio di "
+                 "stop più frequenti e slot occupati più a lungo. Da provare prima in paper.",
+         "params": {"long_only": 1, "sl_pct": 5, "max_hold_hours": 168, "lock_trigger_pct": 0,
+                    "adx_min": 30, "min_vol_ratio": 1.4, "htf_filter": 1,
+                    "require_squeeze": 0}},
     ],
     "meanrev": [
         {"id": "conservativo", "label": "Conservativo", "risk_axis": "conservativo",
@@ -124,22 +131,21 @@ STRATEGY_PRESETS = {
     ],
     "swing": [
         {"id": "conservativo", "label": "Conservativo", "risk_axis": "conservativo",
-         "desc": "Trend più maturo (EMA 80) e target più vicino (2R): entra solo nelle "
-                 "correnti consolidate e incassa prima. Meno segnali, rischio strutturale "
-                 "più compatto.",
-         "params": {"trend_ema": 80, "pull_lookback": 6, "rr_target": 2.0,
-                    "max_sl_atr": 2.5}},
+         "desc": "Trend più maturo (EMA 80), stop vicino alla struttura e target a 1.25R: entra "
+                 "solo nelle correnti consolidate. Meno segnali, rischio più compatto.",
+         "params": {"trend_ema": 80, "pull_lookback": 6, "rr_target": 1.25,
+                    "max_sl_atr": 1.75}},
         {"id": "standard", "label": "Standard", "risk_axis": "standard",
-         "desc": "La configurazione predefinita: trend EMA50, pullback recente, target 2.5R. "
-                 "Il punto di partenza per il walk-forward.",
-         "params": {"trend_ema": 50, "pull_lookback": 5, "rr_target": 2.5,
-                    "max_sl_atr": 3.0}},
+         "desc": "La configurazione predefinita: trend EMA50, pullback recente, target 1.5R e "
+                 "stop entro 2 ATR.",
+         "params": {"trend_ema": 50, "pull_lookback": 5, "rr_target": 1.5,
+                    "max_sl_atr": 2.0}},
         {"id": "aggressivo", "label": "Aggressivo", "risk_axis": "aggressivo",
-         "desc": "Trend giovane (EMA 40), pullback strettissimo e target lungo (3R): "
-                 "intercetta gli swing nella fase iniziale con obiettivi più ambiziosi. Più falsi "
-                 "trigger — da usare con filtro liquidità alto.",
-         "params": {"trend_ema": 40, "pull_lookback": 4, "rr_target": 3.0,
-                    "max_sl_atr": 3.5}},
+         "desc": "Trend giovane (EMA 40), pullback strettissimo e target a 2R: intercetta gli "
+                 "swing nella fase iniziale con stop più largo. Più falsi trigger, da usare con "
+                 "filtro liquidità alto.",
+         "params": {"trend_ema": 40, "pull_lookback": 4, "rr_target": 2.0,
+                    "max_sl_atr": 2.5}},
     ],
 }
 

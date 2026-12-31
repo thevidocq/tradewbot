@@ -22,11 +22,35 @@ from engine.backtest import (run_backtest, fetch_history_for, INTERVAL_MINUTES,
 from engine.strategies import REGISTRY
 
 
+MIN_FINESTRE, MIN_TRADE = 5, 30
+
+
+def verdetto_oos(rendimenti: list, pnl_trade: list, ritorno: float, tentativi: int = 1) -> tuple:
+    """(codice, etichetta) dai risultati fuori campione.
+
+    Contare le finestre positive non basta: su dati casuali succede spesso. Serve un campione
+    minimo e un guadagno medio per operazione distinguibile dal caso. Provando piu' monete la
+    soglia sale, perche' fra molte una buona per fortuna c'e' quasi sempre."""
+    from statistics import NormalDist, mean, stdev
+    n, m = len(rendimenti), len(pnl_trade)
+    if n < MIN_FINESTRE or m < MIN_TRADE:
+        return "scarso", "Campione insufficiente"
+    if ritorno <= 0:
+        return "non_regge", "Non robusto fuori campione"
+    soglia = NormalDist().inv_cdf(1 - 0.025 / max(1, tentativi))
+    dev = stdev(pnl_trade)
+    t = mean(pnl_trade) / (dev / m ** 0.5) if dev > 0 else 0.0
+    if sum(x > 0 for x in rendimenti) > n / 2 and t > soglia:
+        return "regge", "Robusto fuori campione"
+    return "fragile", "Instabile fuori campione"
+
+
 def run_walkforward(strategy_name: str, params: dict, symbol: str, days: int = 60,
                     market: str = "linear", leverage: float = 1.0,
                     capital: float = 1000.0, n_windows: int = 6,
                     exchange: str = "bybit", min_margin_pct: float = 0.0,
-                    network: str = "") -> dict:
+                    network: str = "", max_position_pct: float | None = None,
+                    n_slot: int = 1) -> dict:
     """Esegue la walk-forward leggera su `n_windows` finestre consecutive.
     Ritorna verdetto + dettaglio per finestra + equity out-of-sample concatenata."""
     if strategy_name not in REGISTRY:
@@ -60,7 +84,7 @@ def run_walkforward(strategy_name: str, params: dict, symbol: str, days: int = 6
     windows = []
     oos_equity = []        # equity out-of-sample concatenata (i pezzi mai visti, in fila)
     eq_base = capital
-    rets = []
+    rets, pnl_trade = [], []
     for i in range(n_windows):
         # la finestra i testa il blocco [i], ma parte `warmup` candele prima per gli indicatori
         test_start = warmup + i * block
@@ -73,11 +97,13 @@ def run_walkforward(strategy_name: str, params: dict, symbol: str, days: int = 6
             r = run_backtest(strategy_name, params, symbol, market=market,
                              leverage=leverage, capital=capital, klines=sl,
                              include_funding=False, exchange=exchange, network=network,
-                             min_margin_pct=min_margin_pct)
+                             min_margin_pct=min_margin_pct, storico_prima=full[:win_start],
+                             max_position_pct=max_position_pct, n_slot=n_slot)
         except Exception:
             continue
         ret = r["return_pct"]
         rets.append(ret)
+        pnl_trade += [t["pnl"] for t in r["trades"]]
         # concateno l'equity: riscalo la curva della finestra sull'equity finale precedente
         for pt in r.get("equity_curve", []):
             ev = pt["equity"] if isinstance(pt, dict) else pt
@@ -119,24 +145,7 @@ def run_walkforward(strategy_name: str, params: dict, symbol: str, days: int = 6
 
     total_trades = sum(w["n_trades"] for w in windows)
 
-    # regola del verdetto (leggera ma onesta):
-    # NON PERVENUTO = la strategia non ha quasi operato (troppo pochi trade per giudicare)
-    # REGGE  = la maggioranza delle finestre è positiva E il risultato complessivo è positivo
-    # FRAGILE= risultato complessivo positivo ma incostante (molte finestre negative)
-    # NON REGGE = risultato complessivo negativo
-    if total_trades < n:
-        # meno di ~1 trade per finestra: campione troppo magro per un giudizio sensato
-        verdetto = "scarso"
-        verdetto_label = "Campione insufficiente"
-    elif ritorno_totale <= 0:
-        verdetto = "non_regge"
-        verdetto_label = "Non robusto fuori campione"
-    elif positivi >= (n + 1) // 2 + (1 if n > 3 else 0) and media > std * 0.3:
-        verdetto = "regge"
-        verdetto_label = "Robusto fuori campione"
-    else:
-        verdetto = "fragile"
-        verdetto_label = "Instabile fuori campione"
+    verdetto, verdetto_label = verdetto_oos(rets, pnl_trade, ritorno_totale)
 
     return {
         "symbol": symbol, "strategy": strategy_name, "interval": interval,

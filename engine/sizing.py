@@ -16,6 +16,11 @@ Condiviso da runner live e backtest: parità garantita.
 """
 
 
+# Il margine minimo puo' alzare la size, ma la perdita allo stop non deve superare questo
+# multiplo del rischio previsto. Oltre, il pavimento viene ridotto.
+PAVIMENTO_RISCHIO_MAX = 1.5
+
+
 def max_position_margin(total_capital: float, max_position_pct: float, safety: float = 1.0) -> float:
     """Tetto di margine per UNA posizione = max_position_pct% del capitale TOTALE del bot.
     `safety` < 1 lascia un cuscinetto (il sizing usa 0.9 per non stare mai al limite esatto;
@@ -78,6 +83,7 @@ def position_qty(slot_capital: float, total_capital: float, leverage: float, pri
         risk_amount = slot_capital * max(min(eff_risk, 5.0), 0.1) / 100   # rischio sullo SLOT
         loss_per_unit = abs(price - stop_loss) + (price + stop_loss) * max(fee_rate, 0.0)
         qty_risk = risk_amount / loss_per_unit
-        # pavimento minimo, ma il tetto di margine vince sempre (cap-clamp finale)
+        # pavimento minimo, ma il rischio e il tetto di margine vincono sempre
+        qty_floor = min(qty_floor, qty_risk * PAVIMENTO_RISCHIO_MAX)
         return round(min(max(min(qty_risk, qty_cap), qty_floor), qty_cap), 6)
     return round(qty_cap, 6)

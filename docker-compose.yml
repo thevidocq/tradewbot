@@ -7,7 +7,7 @@ services:
     environment:
       - SECRET_KEY=${SECRET_KEY}
       - FERNET_KEY=${FERNET_KEY}
-      - BYBIT_TESTNET=${BYBIT_TESTNET:-1}
+      - BYBIT_TESTNET=${BYBIT_TESTNET:-0}
       - BACKTEST_WORKERS=${BACKTEST_WORKERS:-2}
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
@@ -27,6 +27,61 @@ services:
       - APP_PUBLIC_URL=${APP_PUBLIC_URL:-}
       - LANDING_ORIGIN=${LANDING_ORIGIN:-https://tradewbot.com}
       - ACCESS_ENDPOINT_MODE=${ACCESS_ENDPOINT_MODE:-local}
+      # Facoltative: passano solo se presenti nel .env, altrimenti vale il default del codice
+      - ACCESS_ALERT_THROTTLE
+      - ACCESS_CODE_TTL_DAYS
+      - ACCESS_MAX_GLOBAL_HOUR
+      - ACCESS_MAX_PER_IP
+      - AUTH_RL_IP_MAX
+      - AVVISO_OGNI_S
+      - BITGET_DEMO_NATIVE_STOPS
+      - BITGET_WS_URL
+      - CONCENTRATION_WARN
+      - COOLDOWN_PROFIT_MIN
+      - ENTRY_DRIFT_MAX
+      - EXCHANGE_LOG_LEVEL
+      - HA_API_KEY
+      - HA_ENABLED
+      - HA_PEER_URL
+      - HA_SYNC_SECONDS
+      - HA_VERIFY_TLS
+      - HIST_QTY_TOL
+      - JOB_MAX_RUNTIME_S
+      - KLINES_MAX_DRIFT
+      - MAGISTER_CONFIRM_MINUTES
+      - MAGISTER_MUTO_S
+      - MAX_STESSO_VERSO
+      - MAX_STESSO_VERSO_NUOVE
+      - OKX_PRIVATE_WS
+      - OKX_WS_EVENT_DAYS
+      - OKX_WS_EVENT_MAX
+      - OKX_WS_IDLE_MAX_S
+      - OKX_WS_PRIVATE_URL
+      - OKX_WS_RESYNC_S
+      - OKX_WS_URL
+      - OKX_XPERP_CRYPTO_ONLY
+      - PNL_AUDIT_ABS_TOL
+      - PNL_AUDIT_INTERVAL_S
+      - PNL_AUDIT_REL_TOL
+      - PNL_AUDIT_WINDOW_S
+      - RECONCILE_S
+      - SCANNER_TTL_OKX_S
+      - SCANNER_TTL_S
+      - SESSION_LIFETIME_DAYS
+      - SHOCK_ATR_LONG_MULT
+      - SHOCK_ATR_MULT
+      - SHOCK_LONG_LOOKBACK
+      - SHOCK_LONG_MIN
+      - SHOCK_LOOKBACK
+      - SHOCK_OGNI
+      - SHOCK_SNOOZE_MIN
+      - SHOCK_SNOOZE_OVERRIDE
+      - SLIPPAGE_WARN_PCT
+      - SSRF_ALLOW_HOSTS
+      - STALE_POS_S
+      - STESSO_VERSO_FINESTRA_S
+      - STOP_SYNC_S
+      - WS_ENABLED
     volumes:
       - ./data:/app/data
     extra_hosts:

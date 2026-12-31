@@ -9,6 +9,7 @@ verify_credentials, get_available_balance, set_leverage, market_order, get_posit
 get_all_positions, set_trading_stop, get_closed_pnl, last_price, effective_leverage."""
 import os
 import time
+import uuid
 import json
 import hmac
 import base64
@@ -71,6 +72,21 @@ def price_inst(base: str, symbol: str, demo: bool = False):
                      "un contratto diverso da quello in mano rende cieco lo stop "
                      "software.", _sym, _pub, _acct, _acct)
     return _acct or _pub
+
+
+class OrdineIncerto(RuntimeError):
+    """Ordine inviato ma con esito sconosciuto: puo' essere stato eseguito.
+
+    Non equivale a un rifiuto. Chi apre deve tenere traccia del `client_id` e verificarlo
+    finche' l'exchange non risponde, senza inviare un secondo ordine nel frattempo."""
+    def __init__(self, messaggio, client_id=None):
+        super().__init__(messaggio)
+        self.client_id = client_id
+
+
+# Risposte che non dicono se l'ordine e' stato accettato: rete, timeout, servizio occupato.
+_ESITO_IGNOTO = {"http", "50001", "50004", "50013", "50026", "None", ""}
+_ORDINE_INESISTENTE = {"51603"}
 
 
 class _EmptyBook(RuntimeError):
@@ -450,6 +466,15 @@ def xperp_map(base: str, demo: bool = False) -> dict:
     resp = _pub_get("/api/v5/public/instruments", {"instType": "FUTURES"},
                     base=base, demo=demo)
     out = _build_xperp_map(resp.get("data") or [])
+    if str(resp.get("code", "0")) != "0" or not out:
+        # Errore o risposta vuota: non e' "nessun contratto". Si tiene l'ultima mappa buona
+        # e si riprova presto, altrimenti chiusure e stop resterebbero bloccati per un'ora.
+        xlog.warning("OKX    listino X-Perp non leggibile su %s (code=%s): uso l'ultimo noto",
+                     base, resp.get("code"))
+        # nuovo tentativo fra 20 secondi: ne' un'ora di blocco, ne' una raffica di chiamate
+        out = (hit[1] if hit else None) or {}
+        _xperp_cache[_ck] = (time.time() - _XPERP_TTL + 20, out)
+        return out
     _xperp_cache[_ck] = (now, out)
     return out
 
@@ -820,7 +845,7 @@ class OKXBroker:
                 try:
                     if self.xperp:
                         _fam = self._family(symbol)
-                        _voluti = [i for i in list(ch._positions)
+                        _voluti = [i for i in {*ch._positions, *ch._dirty}
                                    if _inst_in_family(i, _fam)] + [_fam]
                     else:
                         _voluti = [to_inst(symbol)]
@@ -1093,7 +1118,8 @@ class OKXBroker:
         return None
 
     def market_order(self, symbol: str, side: str, qty: float,
-                     reduce_only: bool = False, hedge: bool = False) -> dict:
+                     reduce_only: bool = False, hedge: bool = False,
+                     client_id: str = None) -> dict:
         """Ordine a mercato. qty in MONETA (coin); qui si converte in CONTRATTI OKX
         (sz = qty / ctVal), arrotondando allo step di lotto. side: 'buy'|'sell'."""
         inst = self._inst(symbol)
@@ -1126,6 +1152,8 @@ class OKXBroker:
         body = {
             "instId": inst, "tdMode": self._td_mode(), "side": side.lower(),
             "ordType": "market", "sz": _fmt(_contracts),
+            # identificativo nostro: permette di ritrovare l'ordine se la risposta si perde
+            "clOrdId": client_id or uuid.uuid4().hex,
         }
         _hedge = hedge or self._pos_mode() == "long_short_mode"
         if _hedge:
@@ -1140,9 +1168,27 @@ class OKXBroker:
         d = self._first(resp)
         if not self._ok(resp) or str(d.get("sCode", "0")) != "0":
             _msg = d.get("sMsg") or resp.get("msg") or resp.get("code")
-            raise RuntimeError(f"OKX {symbol}: ordine rifiutato ({_msg})")
+            _codice = str(d.get("sCode") or resp.get("code"))
+            if _codice not in _ESITO_IGNOTO:
+                raise RuntimeError(f"OKX {symbol}: ordine rifiutato ({_msg})")
+            _esito, d = self._cerca_ordine(inst, body["clOrdId"])
+            if _esito == "assente":
+                raise RuntimeError(f"OKX {symbol}: ordine non arrivato all'exchange ({_msg})")
+            if _esito == "ignoto":
+                raise OrdineIncerto(f"OKX {symbol}: esito dell'ordine sconosciuto ({_msg})",
+                                    body["clOrdId"])
+            xlog.warning("OKX    %s: risposta persa (%s) ma ordine trovato con clOrdId, "
+                         "si prosegue", inst, _msg)
         oid = d.get("ordId")
+        self._fill_letto, self._fill_stato = True, ""
         px, filled_contracts, fee = self._fill_details(inst, oid)
+        if self._fill_stato in ("live", "partially_filled") and (filled_contracts or 0) > 0:
+            # riempito in parte e ancora vivo: si annulla il resto e si rilegge la size finale
+            self._request("POST", "/api/v5/trade/cancel-order",
+                          body={"instId": inst, "ordId": oid})
+            _p2, _q2, _f2 = self._fill_details(inst, oid)
+            if _q2 and _q2 >= filled_contracts:
+                px, filled_contracts, fee = _p2 or px, _q2, _f2
         if filled_contracts is None or filled_contracts <= 0:
             # ordine non (ancora) eseguito: tenta l'annullamento e riconferma una volta
             try:
@@ -1153,6 +1199,9 @@ class OKXBroker:
             px2, fc2, fee2 = self._fill_details(inst, oid)   # fill arrivato nel frattempo?
             if fc2 and fc2 > 0:
                 px, filled_contracts, fee = px2, fc2, fee2
+            elif not self._fill_letto:
+                raise OrdineIncerto(f"OKX {symbol}: ordine {oid} inviato ma non rileggibile, "
+                                    f"esito sconosciuto", body["clOrdId"])
             else:
                 raise _EmptyBook(
                     f"OKX {symbol}: ordine non eseguito (0 riempito, ordId {oid}): il "
@@ -1171,9 +1220,51 @@ class OKXBroker:
         return {"price": px, "qty": filled_coin,
                 "fee": fee, "order_id": oid, "paper": False, "estimated": _estimated}
 
+    def _cerca_ordine(self, inst: str, client_id: str, tentativi: int = 5):
+        """Cerca un ordine dal nostro identificativo.
+        ("trovato", dati) | ("assente", {}) se l'exchange dice piu' volte che non esiste |
+        ("ignoto", {}) se non si riesce a saperlo."""
+        assenze = 0
+        for _a in range(tentativi):
+            if _a:
+                time.sleep(min(0.4 * _a, 1.2))
+            resp = self._request("GET", "/api/v5/trade/order",
+                                 params={"instId": inst, "clOrdId": client_id})
+            d = self._first(resp)
+            if self._ok(resp) and d.get("ordId"):
+                return "trovato", d
+            if str(resp.get("code")) in _ORDINE_INESISTENTE:
+                assenze += 1
+                if assenze >= 3:
+                    return "assente", {}
+        return "ignoto", {}
+
+    def stato_ordine(self, symbol: str, client_id: str) -> dict | None:
+        """Esito di un ordine d'apertura rimasto in sospeso. None = ancora sconosciuto."""
+        inst = self._inst(symbol)
+        esito, d = self._cerca_ordine(inst, client_id)
+        if esito == "assente":
+            return {"stato": "assente"}
+        if esito != "trovato":
+            return None
+        if (d.get("state") or "") in ("live", "partially_filled"):
+            self._request("POST", "/api/v5/trade/cancel-order",
+                          body={"instId": inst, "ordId": d.get("ordId")})
+            return None               # si rilegge al giro dopo, a stato finale
+        contratti = _f(d.get("accFillSz"))
+        if contratti <= 0:
+            return {"stato": "assente"}
+        prezzo = _f(d.get("avgPx"))
+        if not prezzo:
+            return None
+        return {"stato": "eseguito", "price": prezzo, "fee": abs(_f(d.get("fee"))),
+                "qty": round(contratti * self._ctval_verificato(symbol), 10),
+                "order_id": d.get("ordId")}
+
     def _fill_details(self, inst: str, order_id: str):
         """Prezzo medio, qty eseguita e fee reali dall'ordine."""
         _last = (None, None, 0.0)
+        self._fill_letto = False      # diventa True alla prima lettura riuscita
         for _a in range(5):
             if _a:
                 time.sleep(min(0.3 * _a, 1.0))
@@ -1182,8 +1273,13 @@ class OKXBroker:
             d = self._first(resp)
             _acc = _f(d.get("accFillSz")) if d else 0.0
             _state = (d.get("state") or "") if d else ""
+            if d:
+                self._fill_letto, self._fill_stato = True, _state
             if d and _acc > 0:
-                return (_f(d.get("avgPx")) or None, _acc, abs(_f(d.get("fee"))))
+                _last = (_f(d.get("avgPx")) or None, _acc, abs(_f(d.get("fee"))))
+                if _state in ("live", "partially_filled"):
+                    continue          # size non definitiva: si aspetta lo stato finale
+                return _last
             if _state in ("canceled", "mmp_canceled") and _acc <= 0:
                 return (None, 0.0, 0.0)     # annullato senza fill: inutile ritentare
         return _last

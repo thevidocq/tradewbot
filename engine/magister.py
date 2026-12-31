@@ -411,7 +411,12 @@ def run_for_user(user_id: int):
     regime, snaps = _macro_regime(use_testnet, user_id)
     _snapr = _snap_repr(regime, snaps)
     if regime == "unknown":
-        return
+        if now() - st.get("muto_scritto", 0) >= 1800:
+            st["muto_scritto"] = now()
+            _log(user_id, regime, "hold", None,
+                 "regime non classificabile: dati di mercato non disponibili. I bot restano "
+                 "nell'ultima disposizione.", False, snap=_snapr)
+        return False
 
     _ivl, _cmin = 180, None
     try:
