@@ -51,6 +51,13 @@ STRATEGY_PRESETS = {
                  "a livello di regime.",
          "params": {"require_squeeze": 1, "squeeze_lookback": 6, "adx_min": 25,
                     "min_vol_ratio": 1.3, "htf_filter": 1}},
+        {"id": "tenuta", "label": "Long a tenuta lunga", "risk_axis": None,
+         "desc": "Solo acquisti, stop fisso al 5% e posizione tenuta fino a 7 giorni, senza "
+                 "trailing. Lascia correre i trend che il trailing chiude presto, in cambio di "
+                 "stop più frequenti e slot occupati più a lungo. Da provare prima in paper.",
+         "params": {"long_only": 1, "sl_pct": 5, "max_hold_hours": 168, "lock_trigger_pct": 0,
+                    "adx_min": 30, "min_vol_ratio": 1.4, "htf_filter": 1,
+                    "require_squeeze": 0}},
     ],
     "meanrev": [
         {"id": "conservativo", "label": "Conservativo", "risk_axis": "conservativo",
